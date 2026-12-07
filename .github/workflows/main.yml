@@ -252,7 +252,9 @@ jobs:
         Remove-Item $packagePath -Force -ErrorAction SilentlyContinue
         Push-Location $scratch
         try {
-            & $sevenZip a -t7z -mx=9 -mmt=on $packagePath *
+            # -md=32m keeps the LZMA2 dictionary under SharpCompress's default
+            # 64 MiB limit (the decoder needs dictionary + 1 byte).
+            & $sevenZip a -t7z -mx=9 -md=32m -mmt=on $packagePath *
             if ($LASTEXITCODE -ne 0) {
                 throw "7z failed with exit code $LASTEXITCODE"
             }

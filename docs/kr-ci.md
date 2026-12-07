@@ -26,8 +26,9 @@ and the hashlist is still generated.
 
 The distrib package is not the raw `bin/Release`: `deploy_kr` removes `*.pdb`
 (78 MB) and `*.xml` (43 MB), keeps only `runtimes/win-x64`, regenerates
-`hashes.json`, and packs the remaining 60 files into a 7z archive. That takes
-the download from 49.8 MB (raw zip) to about 13.4 MB. The CI artifact still
+`hashes.json`, and packs the remaining 60 files into a 7z archive with
+`-md=32m` (kept under SharpCompress's default 64 MiB LZMA2 dictionary limit).
+That takes the download from 49.8 MB (raw zip) to about 13.5 MB. The CI artifact still
 contains the PDBs for crash analysis (90-day retention).
 
 ## Other workflows
@@ -124,8 +125,9 @@ downloads the named package only when the remote version is newer than the local
 `addon/Hooks/<version>`. The package's MD5 (`Hash`) is verified before extract,
 the files are staged and moved into place, and any failure (offline, missing
 package, hash mismatch) leaves the local build selected. 7z is extracted with
-SharpCompress; version files without `Package` fall back to `latest.7z`, then
-`latest.zip` (pre-7z distrib). Set `"AutoUpdate": false` in
+SharpCompress 0.50.12 (also fixes the `WriteToDirectory` path traversal advisory
+GHSA-6c8g-7p36-r338); version files without `Package` fall back to `latest.7z`,
+then `latest.zip` (pre-7z distrib). Set `"AutoUpdate": false` in
 `DalamudUpdaterConfig.json` to disable the check.
 
 ## Caveats
