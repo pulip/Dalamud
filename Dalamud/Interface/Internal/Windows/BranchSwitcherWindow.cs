@@ -91,10 +91,20 @@ public class BranchSwitcherWindow : Window
                 var newTrackKey = pickedBranch.Value.Key;
                 Log.Verbose("Switching to branch {Branch} with key {Key}", newTrackName, newTrackKey);
 
-                var appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                var xlPath = Path.Combine(appData, "XIVLauncher", "current", "XIVLauncher.exe");
+                // Portable installs keep the launcher next to Dalamud's data directory; fall back to
+                // the standard per-user install.
+                var xlPath = new[]
+                {
+                    Path.Combine(si.DataDirectory, "XIVLauncher.exe"),
+                    Path.Combine(si.DataDirectory, "current", "XIVLauncher.exe"),
+                    Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "XIVLauncher",
+                        "current",
+                        "XIVLauncher.exe"),
+                }.FirstOrDefault(File.Exists);
 
-                if (File.Exists(xlPath))
+                if (xlPath is not null)
                 {
                     var ps = new ProcessStartInfo
                     {

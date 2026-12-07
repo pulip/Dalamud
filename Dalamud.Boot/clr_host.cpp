@@ -27,7 +27,7 @@ void ConsoleTeardown()
 
 std::optional<CoreCLR> g_clr;
 
-static wchar_t* GetRuntimePath()
+static wchar_t* GetRuntimePath(HMODULE self)
 {
     int result;
     std::wstring buffer;
@@ -44,6 +44,32 @@ static wchar_t* GetRuntimePath()
         buffer.resize(result); // The first pass returns the required length
         result = GetEnvironmentVariableW(L"DALAMUD_RUNTIME", &buffer[0], result);
         return _wcsdup(buffer.c_str());
+    }
+
+    // Portable installs keep the .NET runtime near Dalamud.Boot.dll:
+    //   <dir>\runtime                      (runtime shipped with the Dalamud build)
+    //   <dir>\..\..\..\runtime             (upstream layout: addon\Hooks\<ver>\ -> <root>\runtime)
+    if (self)
+    {
+        wchar_t module_path[MAX_PATH];
+        const auto module_len = GetModuleFileNameW(self, module_path, MAX_PATH);
+        if (module_len > 0 && module_len < MAX_PATH)
+        {
+            const std::filesystem::path boot_dir = std::filesystem::path(module_path).parent_path();
+            const std::filesystem::path candidates[] = {
+                boot_dir / L"runtime",
+                boot_dir / L".." / L".." / L".." / L"runtime",
+            };
+            for (const auto& candidate : candidates)
+            {
+                if (std::filesystem::exists(candidate))
+                {
+                    const auto normalized = candidate.lexically_normal();
+                    logging::I("Using portable .NET runtime at {}", normalized.string());
+                    return _wcsdup(normalized.c_str());
+                }
+            }
+        }
     }
 
     // Detect Windows first
@@ -114,7 +140,7 @@ HRESULT InitializeClrAndGetEntryPoint(
 
     SetEnvironmentVariable(L"COMPlus_ETWEnabled", enable_etw ? L"1" : L"0");
 
-    wchar_t* dotnet_path = GetRuntimePath();
+    wchar_t* dotnet_path = GetRuntimePath(static_cast<HMODULE>(calling_module));
 
     if (!dotnet_path || !std::filesystem::exists(dotnet_path))
     {

@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 
+using Dalamud.Common;
+
 using Newtonsoft.Json;
 using Serilog;
 
@@ -16,10 +18,33 @@ namespace Dalamud.Injector
         /// Gets the default location of the sandbox configuration, read even when no sandbox arguments were
         /// passed on the command line.
         /// </summary>
-        public static string DefaultPath => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "XIVLauncher",
-            "dalamudSandbox.json");
+        /// <remarks>
+        /// A portable installation ships <c>dalamudSandbox.json</c> next to the injector; otherwise the
+        /// launcher's per-user folder is used, as before.
+        /// </remarks>
+        public static string DefaultPath
+        {
+            get
+            {
+                var portable = Path.Combine(AppContext.BaseDirectory, "dalamudSandbox.json");
+                if (File.Exists(portable))
+                    return portable;
+
+                return Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "XIVLauncher",
+                    "dalamudSandbox.json");
+            }
+        }
+
+        /// <summary>
+        /// Gets the sandbox configuration path that follows Dalamud's data directory, so sandbox settings
+        /// live alongside the rest of a portable installation.
+        /// </summary>
+        /// <param name="startInfo">The start info carrying the data directory.</param>
+        /// <returns>Path to the sandbox configuration file.</returns>
+        public static string GetPathFor(DalamudStartInfo startInfo) =>
+            Path.Combine(startInfo.DataDirectory, "dalamudSandbox.json");
 
         /// <summary>
         /// Gets or sets a value indicating whether the game should be launched in the sandbox without command line

@@ -35,6 +35,26 @@ public record DalamudStartInfo
     public string? ConfigurationPath { get; set; }
 
     /// <summary>
+    /// Gets the directory that Dalamud-managed user data (safe-mode marker, sandbox config, …) lives in.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Derived from <see cref="ConfigurationPath"/> so a launcher can make an installation fully
+    /// portable by pointing the configuration path at its own directory. When it points into
+    /// <c>%APPDATA%\XIVLauncher</c> (XIVLauncher), behaviour is unchanged.
+    /// </para>
+    /// <para>
+    /// This mirrors how <c>pluginConfigs</c> is already derived from the configuration path.
+    /// </para>
+    /// </remarks>
+    [JsonIgnore]
+    public string DataDirectory =>
+        (this.ConfigurationPath is { Length: > 0 } configPath
+             ? Path.GetDirectoryName(Path.GetFullPath(configPath))
+             : null)
+        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "XIVLauncher");
+
+    /// <summary>
     /// Gets or sets the directory for temporary files. This directory needs to exist and be writable to the user.
     /// It should also be predictable and easy for launchers to find.
     /// </summary>

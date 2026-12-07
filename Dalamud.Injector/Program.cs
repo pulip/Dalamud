@@ -462,12 +462,11 @@ namespace Dalamud.Injector
             startInfo.LogName = logName;
             startInfo.LogPath = logPath;
 
-            // TODO: XL should set --logpath to its roaming path. We are only doing this here until that's rolled out.
-#if DEBUG
-            startInfo.LogPath ??= startInfo.WorkingDirectory;
-#else
-            startInfo.LogPath ??= xivlauncherDir;
-#endif
+            // Default the log directory to the configuration directory, so a portable installation keeps its
+            // logs next to the config. For XIVLauncher this resolves to the same %APPDATA%\XIVLauncher folder
+            // as before, because its configuration path lives there.
+            startInfo.LogPath ??= Path.GetDirectoryName(Path.GetFullPath(startInfo.ConfigurationPath!))
+                                  ?? startInfo.WorkingDirectory;
             startInfo.LogName ??= string.Empty;
 
             // Set boot defaults
@@ -918,12 +917,12 @@ namespace Dalamud.Injector
             AppContainerLaunchContext? sandboxContext = null;
             if (useSandbox != false)
             {
-                var sandboxConfig = SandboxConfiguration.Load(
-                    sandboxConfigPath ?? SandboxConfiguration.DefaultPath,
-                    sandboxConfigPath != null);
+                var effectiveSandboxConfigPath =
+                    sandboxConfigPath ?? SandboxConfiguration.GetPathFor(dalamudStartInfo);
+                var sandboxConfig = SandboxConfiguration.Load(effectiveSandboxConfigPath, sandboxConfigPath != null);
 
                 if (useSandbox != true && sandboxConfig.EnabledGlobally)
-                    Log.Information("[SANDBOX] Enabled by configuration at '{DefaultConfigPath}'. Pass --no-sandbox to disable.", SandboxConfiguration.DefaultPath);
+                    Log.Information("[SANDBOX] Enabled by configuration at '{DefaultConfigPath}'. Pass --no-sandbox to disable.", effectiveSandboxConfigPath);
 
                 if (useSandbox == true || sandboxConfig.EnabledGlobally)
                     sandboxContext = SetupSandbox(dalamudStartInfo, sandboxConfig, gamePath);
@@ -1228,21 +1227,20 @@ namespace Dalamud.Injector
             var elevated = AppContainerHelper.IsElevated();
             Log.Information("Running {Elevated}elevated.", elevated ? string.Empty : "un");
 
-            var config = SandboxConfiguration.Load(
-                sandboxConfigPath ?? SandboxConfiguration.DefaultPath,
-                sandboxConfigPath != null);
+            var effectiveSandboxConfigPath = sandboxConfigPath ?? SandboxConfiguration.GetPathFor(startInfo);
+            var config = SandboxConfiguration.Load(effectiveSandboxConfigPath, sandboxConfigPath != null);
 
             if (writeConfig)
             {
-                if (config.TryWrite(SandboxConfiguration.DefaultPath))
+                if (config.TryWrite(effectiveSandboxConfigPath))
                 {
-                    Log.Information("Wrote a sandbox configuration to {Path}", SandboxConfiguration.DefaultPath);
+                    Log.Information("Wrote a sandbox configuration to {Path}", effectiveSandboxConfigPath);
                 }
                 else
                 {
                     Log.Warning(
                         "Not writing a sandbox configuration, {Path} already exists. Delete it first if you want a fresh one.",
-                        SandboxConfiguration.DefaultPath);
+                        effectiveSandboxConfigPath);
                 }
             }
 
@@ -1283,7 +1281,7 @@ namespace Dalamud.Injector
             {
                 Log.Information(
                     "Launches that don't pass --sandbox will still be unsandboxed. Set \"enabledGlobally\": true in {Path} to sandbox every launch.",
-                    SandboxConfiguration.DefaultPath);
+                    effectiveSandboxConfigPath);
             }
 
             return 0;

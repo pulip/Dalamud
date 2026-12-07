@@ -383,10 +383,12 @@ internal class DalamudCommands : IServiceType
     private void OnCopyLogCommand(string command, string arguments)
     {
         var chatGui = Service<ChatGui>.Get();
-        var logPath = Path.Join(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "XIVLauncher",
-            "dalamud.log");
+
+        // Resolve the active log file from the start info instead of assuming the XIVLauncher AppData
+        // layout, so this works for portable installations too.
+        var info = Service<Dalamud>.Get().StartInfo;
+        var logFileName = info.LogName.IsNullOrEmpty() ? "dalamud" : $"dalamud-{info.LogName}";
+        var logPath = Path.Combine(info.LogPath!, $"{logFileName}.log");
         var message = Util.CopyFilesToClipboard([logPath])
                           ? Loc.Localize("DalamudLogCopySuccess", "Log file copied to clipboard.")
                           : Loc.Localize("DalamudLogCopyFailure", "Could not copy log file to clipboard.");

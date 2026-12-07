@@ -97,8 +97,7 @@ internal class PluginManager : IInternalDisposableService
 
         try
         {
-            var appdata = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            var safeModeFile = Path.Combine(appdata, "XIVLauncher", ".dalamud_safemode");
+            var safeModeFile = Path.Combine(this.dalamud.StartInfo.DataDirectory, ".dalamud_safemode");
 
             if (File.Exists(safeModeFile))
             {
