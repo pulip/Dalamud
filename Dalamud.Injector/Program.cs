@@ -407,6 +407,14 @@ namespace Dalamud.Injector
             {
                 clientLanguage = ClientLanguage.French;
             }
+            else if (languageStr[0..(len = Math.Min(languageStr.Length, (key = "korean").Length))] == key[0..len])
+            {
+                clientLanguage = ClientLanguage.Korean;
+            }
+            else if (languageStr[0..(len = Math.Min(languageStr.Length, (key = "한국어").Length))] == key[0..len])
+            {
+                clientLanguage = ClientLanguage.Korean;
+            }
             else if (int.TryParse(languageStr, out var languageInt) && Enum.IsDefined((ClientLanguage)languageInt))
             {
                 clientLanguage = (ClientLanguage)languageInt;
@@ -547,7 +555,7 @@ namespace Dalamud.Injector
             Console.WriteLine("Specifying dalamud start info: [--dalamud-working-directory=path] [--dalamud-configuration-path=path]");
             Console.WriteLine("                               [--dalamud-plugin-directory=path] [--dalamud-platform=win32|linux|macOS]");
             Console.WriteLine("                               [--dalamud-asset-directory=path] [--dalamud-delay-initialize=0(ms)]");
-            Console.WriteLine("                               [--dalamud-client-language=0-3|j(apanese)|e(nglish)|d|g(erman)|f(rench)]");
+            Console.WriteLine("                               [--dalamud-client-language=0-4|j(apanese)|e(nglish)|d|g(erman)|f(rench)|k(orean)|한국어]");
 
             Console.WriteLine("Verbose logging:\t[-v]");
             Console.WriteLine("Show Console:\t[--console] [--crash-handler-console]");
@@ -876,7 +884,9 @@ namespace Dalamud.Injector
                     "DEV.LobbyHost09=127.0.0.9",
                     "DEV.LobbyPort09=54994",
                     "SYS.Region=0",
-                    $"language={(int)dalamudStartInfo.Language}",
+                    // NOTE: The game uses its own language IDs (JA0 EN1 DE2 FR3 CS4 CT5 KO6 TC7),
+                    // which diverge from Dalamud's ClientLanguage for Korean+.
+                    $"language={dalamudStartInfo.Language switch { ClientLanguage.Korean => 6, _ => (int)dalamudStartInfo.Language }}",
                     $"ver={gameVersion}",
                     $"DEV.MaxEntitledExpansionID={maxEntitledExpansionId}",
                     "DEV.GMServerHost=127.0.0.100",
