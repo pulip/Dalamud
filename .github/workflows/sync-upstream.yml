@@ -1,0 +1,94 @@
+name: Sync Upstream
+
+on:
+  schedule:
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Branch to sync goatcorp/master into
+        required: true
+        default: master
+        type: choice
+        options:
+          - master
+          - kr
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync goatcorp/master
+    if: ${{ github.repository == 'pulip/Dalamud' }}
+    runs-on: ubuntu-latest
+    env:
+      TARGET: ${{ inputs.target || 'master' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target || 'master' }}
+          fetch-depth: 0
+          # A PAT is recommended: pushes/PRs made with GITHUB_TOKEN do not
+          # trigger workflows, so the sync PR would not get a CI run.
+          token: ${{ secrets.SYNC_TOKEN || github.token }}
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Merge upstream and open PR
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+
+          git remote add upstream https://github.com/goatcorp/Dalamud.git 2>/dev/null \
+            || git remote set-url upstream https://github.com/goatcorp/Dalamud.git
+          git fetch --no-tags upstream master
+
+          if git merge-base --is-ancestor upstream/master HEAD; then
+            echo "Already up to date."
+            exit 0
+          fi
+
+          branch="sync/upstream-${TARGET}"
+          git checkout -B "$branch"
+
+          if ! git merge --no-ff --no-edit upstream/master; then
+            git merge --abort || true
+            echo "::error::Merge conflict while syncing goatcorp/master into ${TARGET}. Resolve manually."
+            exit 1
+          fi
+
+          git push --force origin "$branch"
+
+          head_ref="${GITHUB_REPOSITORY_OWNER}:${branch}"
+
+          existing=$(gh pr list --repo "$GITHUB_REPOSITORY" \
+                               --base "$TARGET" \
+                               --head "$head_ref" \
+                               --state open \
+                               --json number \
+                               --jq '.[0].number')
+
+          if [ -n "$existing" ]; then
+            echo "Updated existing PR #${existing}."
+            exit 0
+          fi
+
+          gh pr create \
+            --repo "$GITHUB_REPOSITORY" \
+            --base "$TARGET" \
+            --head "$head_ref" \
+            --title "Sync goatcorp/master into ${TARGET}" \
+            --body "Automated sync of goatcorp/Dalamud master into \`${TARGET}\`.
+
+          Review the merge and let CI run before merging. A conflict aborts this
+          workflow; resolve it locally and update \`${branch}\` manually."

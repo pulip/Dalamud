@@ -10,6 +10,7 @@ permissions: read-all
 
 jobs:
   generate-changelog:
+    if: ${{ github.repository == 'goatcorp/Dalamud' }}
     runs-on: ubuntu-latest
 
     steps:
