@@ -7,6 +7,9 @@ on:
 jobs:
   check:
     name: Check ${{ matrix.submodule.name }}
+    # The KR fork pins FFXIVClientStructs to a fork/branch; upstream submodule
+    # rollups would replace that pin, so only goatcorp runs this.
+    if: ${{ github.repository == 'goatcorp/Dalamud' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

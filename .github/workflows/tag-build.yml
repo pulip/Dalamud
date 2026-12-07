@@ -9,6 +9,8 @@ on:
 jobs:
   tag:
     name: Tag Build
+    # Fork builds import upstream tags from within main.yml instead.
+    if: ${{ github.repository == 'goatcorp/Dalamud' }}
     runs-on: ubuntu-latest
     steps:
       - name: Determine Tag

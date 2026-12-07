@@ -29,6 +29,11 @@ jobs:
       - uses: actions/setup-dotnet@55ec9447dda3d1cf6bd587150f3262f30ee10815 # v3
         with:
           dotnet-version: '10.0.100'
+      - name: Fetch upstream tags
+        # Forks do not carry goatcorp's release tags, but the version file is
+        # generated with `git describe --tags`. Without this, AssemblyVersion
+        # becomes a bare commit hash and the launcher cannot order versions.
+        run: git fetch --tags --force https://github.com/goatcorp/Dalamud.git
       - name: Define VERSION
         run: |
           $env:COMMIT = $env:GITHUB_SHA.Substring(0, 7)
@@ -48,17 +53,11 @@ jobs:
           dotnet build Dalamud.Injector/Dalamud.Injector.csproj -c $env:CONFIGURATION -tl:off "/clp:NoSummary;ForceNoAlign"
       - name: Test Dalamud
         run: dotnet test Dalamud.Test/Dalamud.Test.csproj -c $env:CONFIGURATION -tl:off -p:WarningLevel=0
-      - name: Sign Dalamud
-        if: ${{ env.IS_RELEASE == 'true' && github.repository_owner == 'goatcorp' && github.event_name == 'push' }}
-        env:
-          CODESIGN_CERT_PFX: ${{ secrets.CODESIGN_CERT_PFX }}
-          CODESIGN_CERT_PASSWORD: ${{ secrets.CODESIGN_CERT_PASSWORD }}
-        run: .\tools\sign.ps1 .\bin\Release
       - name: Create hashlist
         if: ${{ env.IS_RELEASE == 'true' }}
         run: .\tools\create_hashlist.ps1 .\bin\Release
       - name: Attest Build
-        if: ${{ env.IS_RELEASE == 'true' && github.repository_owner == 'goatcorp' && github.event_name == 'push' }}
+        if: ${{ env.IS_RELEASE == 'true' && github.repository_owner == 'pulip' && github.event_name == 'push' }}
         uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018 # v1
         with:
           subject-path: |
@@ -94,9 +93,25 @@ jobs:
       with:
         name: dalamud-artifact
         path: .\right
-    - name: "Download Live (Stg) Artifacts"
+    - name: "Download Previous KR Artifacts"
       run: |
-          Invoke-WebRequest -Uri https://goatcorp.github.io/dalamud-distrib/stg/latest.zip -OutFile latest.zip
+          # Compare against our own last KR build; fall back to upstream staging
+          # until the first KR package has been published.
+          $uris = @(
+              "https://raw.githubusercontent.com/pulip/dalamud-distrib/main/kr/latest.zip",
+              "https://goatcorp.github.io/dalamud-distrib/stg/latest.zip"
+          )
+
+          foreach ($uri in $uris) {
+              try {
+                  Invoke-WebRequest -Uri $uri -OutFile latest.zip -ErrorAction Stop
+                  Write-Output "Using ${uri}"
+                  break
+              } catch {
+                  Write-Output "Could not download ${uri}: $_"
+              }
+          }
+
           Expand-Archive -Force latest.zip "left"
     - name: "Verify Compatibility"
       run: |
@@ -117,72 +132,86 @@ jobs:
 
         exit $retcode
 
-  deploy_stg:
-    name: Deploy dalamud-distrib staging
-    if: ${{ github.repository_owner == 'goatcorp' && github.event_name == 'push' }}
+  deploy_kr:
+    name: Deploy KR distrib
+    # Only the KR branch publishes. master is reserved for upstream syncs so that
+    # a goatcorp merge can never overwrite the KR package.
+    if: ${{ github.repository_owner == 'pulip' && github.ref == 'refs/heads/kr' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     needs: build
     runs-on: windows-latest
+    env:
+      DISTRIB_DIR: kr
+      # Update these when the KR client / .NET runtime changes.
+      KR_GAME_VER: 2026.11.25.0000.0000
+      RUNTIME_VERSION: 10.0.1
     steps:
     - uses: actions/checkout@f43a0e5ff2bd294095638e18286ca9a3d1956744 # v3
       with:
-        repository: goatcorp/dalamud-distrib
-        token: ${{ secrets.UPDATE_PAT }}
+        repository: pulip/dalamud-distrib
+        ref: main
+        ssh-key: ${{ secrets.DEPLOY_SSH }}
     - uses: actions/download-artifact@65a9edc5881444af0b9093a5e628f2fe47ea3b2e # v4.1.7
       with:
         name: dalamud-artifact
         path: .\scratch
 
-    - name: Extract branch name
-      shell: bash
-      run: echo "##[set-output name=branch;]$(echo ${GITHUB_REF#refs/heads/})"
-      id: extract_branch
-
-    - name: Generate dalamud-distrib version file
+    - name: Generate KR distrib package
       shell: pwsh
-      env:
-        GH_BRANCH: ${{ steps.extract_branch.outputs.branch }}
       run: |
-        Compress-Archive .\scratch\* .\canary.zip  # Recreate the release zip
+        $newVersion = [System.IO.File]::ReadAllText("$(Get-Location)\scratch\TEMP_gitver.txt").Trim()
+        $revision = [System.IO.File]::ReadAllText("$(Get-Location)\scratch\revision.txt").Trim()
+        $commitHash = [System.IO.File]::ReadAllText("$(Get-Location)\scratch\commit_hash.txt").Trim()
 
-        $branchName = $env:GH_BRANCH
-
-        if ($branchName -eq "master") {
-          $branchName = "stg"
-        }
-
-        $newVersion = [System.IO.File]::ReadAllText("$(Get-Location)\scratch\TEMP_gitver.txt")
-        $revision = [System.IO.File]::ReadAllText("$(Get-Location)\scratch\revision.txt")
-        $commitHash = [System.IO.File]::ReadAllText("$(Get-Location)\scratch\commit_hash.txt")
+        Compress-Archive .\scratch\* .\latest.zip  # Recreate the release zip
+        $hash = (Get-FileHash .\latest.zip -Algorithm MD5).Hash
         Remove-Item -Force -Recurse .\scratch
 
-        if (Test-Path -Path $branchName) {
-            $versionData = Get-Content ".\${branchName}\version" | ConvertFrom-Json
-            $oldVersion = $versionData.AssemblyVersion
-            if ($oldVersion -eq $newVersion) {
-              Remove-Item .\canary.zip
-            } else {
-              Move-Item -Force ".\canary.zip" ".\${branchName}\latest.zip"
-              $versionData.AssemblyVersion = $newVersion
-              $versionData | add-member -Force -Name "GitSha" $commitHash -MemberType NoteProperty
-              $versionData | add-member -Force -Name "Revision" $revision -MemberType NoteProperty
-              $versionData | ConvertTo-Json -Compress | Out-File ".\${branchName}\version"
-            }
+        $distribDir = ".\$env:DISTRIB_DIR"
+        New-Item -ItemType Directory -Force -Path $distribDir | Out-Null
+        $versionPath = Join-Path $distribDir "version"
 
-            echo "DVER=${newVersion}" >> $Env:GITHUB_ENV
-        } else {
-            Write-Host "Deployment folder doesn't exist. Not doing anything."
-            Remove-Item .\canary.zip
+        $existing = $null
+        if (Test-Path $versionPath) {
+            $existing = Get-Content $versionPath -Raw | ConvertFrom-Json
         }
+
+        if ($existing -and $existing.AssemblyVersion -eq $newVersion -and $existing.GitSha -eq $commitHash) {
+            Write-Host "KR distrib is already at ${newVersion} (${commitHash}), nothing to do."
+            Remove-Item .\latest.zip
+            exit 0
+        }
+
+        Move-Item -Force .\latest.zip (Join-Path $distribDir "latest.zip")
+
+        # Preserve any unknown fields already present in the version file.
+        $versionData = [ordered]@{}
+        if ($existing) {
+            foreach ($property in $existing.PSObject.Properties) {
+                $versionData[$property.Name] = $property.Value
+            }
+        }
+
+        $versionData.AssemblyVersion = $newVersion
+        $versionData.SupportedGameVer = $env:KR_GAME_VER
+        $versionData.RuntimeVersion = $env:RUNTIME_VERSION
+        $versionData.RuntimeRequired = $true
+        $versionData.Hash = $hash
+        $versionData.GitSha = $commitHash
+        $versionData.Revision = $revision
+
+        $versionData | ConvertTo-Json -Compress | Out-File -Encoding utf8NoBOM $versionPath
+
+        echo "DVER=${newVersion}" >> $Env:GITHUB_ENV
 
     - name: Commit changes
       shell: bash
       env:
-        GH_BRANCH: ${{ steps.extract_branch.outputs.branch }}
+        GIT_SSH_COMMAND: "ssh -o StrictHostKeyChecking=no"
       run: |
         git config --global user.name "Actions User"
         git config --global user.email "actions@github.com"
 
         git add .
-        git commit -m "[CI] Update staging for ${DVER} on ${GH_BRANCH}" || true
+        git commit -m "[CI] Update KR distrib to ${DVER}" || true
 
-        git push origin main || true
+        git push origin main
