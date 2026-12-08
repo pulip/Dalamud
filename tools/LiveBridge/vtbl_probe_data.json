@@ -1,0 +1,362 @@
+[
+{
+"cls": "Client::Game::SpectatorManager",
+"instEa": 5413712760,
+"vtblEa": 5405223912,
+"pointer": true
+},
+{
+"cls": "Client::Game::Network::PacketQue",
+"instEa": 5411378496,
+"vtblEa": 5403989080,
+"pointer": false
+},
+{
+"cls": "Client::Game::Character::CharacterManager",
+"instEa": 5411357680,
+"vtblEa": 5403973016,
+"pointer": false
+},
+{
+"cls": "Client::Game::Group::GroupManager",
+"instEa": 5411381728,
+"vtblEa": 5404218816,
+"pointer": false
+},
+{
+"cls": "Client::Game::ContentInventoryManager",
+"instEa": 5413790128,
+"vtblEa": 5405582112,
+"pointer": true
+},
+{
+"cls": "Client::Game::HWDManager",
+"instEa": 5413703768,
+"vtblEa": 5404217904,
+"pointer": true
+},
+{
+"cls": "Client::Game::WKS::WKSManager",
+"instEa": 5413703824,
+"vtblEa": 5404308968,
+"pointer": true
+},
+{
+"cls": "Client::Game::UI::NpcTrade",
+"instEa": 5413644408,
+"vtblEa": 5404096728,
+"pointer": false
+},
+{
+"cls": "Client::Game::UI::Telepo",
+"instEa": 5413600320,
+"vtblEa": 5404096760,
+"pointer": false
+},
+{
+"cls": "Client::Game::UI::Achievement",
+"instEa": 5413600440,
+"vtblEa": 5404096784,
+"pointer": false
+},
+{
+"cls": "Client::Game::UI::ContentsNote",
+"instEa": 5413611920,
+"vtblEa": 5404101328,
+"pointer": false
+},
+{
+"cls": "Client::Game::UI::DailyQuestSupply",
+"instEa": 5413612360,
+"vtblEa": 5404101400,
+"pointer": false
+},
+{
+"cls": "Client::Game::UI::Loot",
+"instEa": 5413613424,
+"vtblEa": 5404101440,
+"pointer": false
+},
+{
+"cls": "Client::Game::UI::Journal",
+"instEa": 5413620944,
+"vtblEa": 5404096656,
+"pointer": false
+},
+{
+"cls": "Client::Game::UI::QuestUI",
+"instEa": 5413639224,
+"vtblEa": 5404096672,
+"pointer": false
+},
+{
+"cls": "Client::Game::UI::QuestTodoList",
+"instEa": 5413643320,
+"vtblEa": 5404096712,
+"pointer": false
+},
+{
+"cls": "Client::Game::UI::MarkingController",
+"instEa": 5413662624,
+"vtblEa": 5404094376,
+"pointer": false
+},
+{
+"cls": "Client::Game::UI::InstanceContent",
+"instEa": 5413674848,
+"vtblEa": 5404101320,
+"pointer": false
+},
+{
+"cls": "Client::Game::UI::GuildOrderReward",
+"instEa": 5413759944,
+"vtblEa": 5404096800,
+"pointer": false
+},
+{
+"cls": "Client::Game::UI::ContentsFinder",
+"instEa": 5413675064,
+"vtblEa": 5404101432,
+"pointer": false
+},
+{
+"cls": "Client::Game::UI::Wedding",
+"instEa": 5413675240,
+"vtblEa": 5404101480,
+"pointer": false
+},
+{
+"cls": "Client::Game::UI::MobHunt",
+"instEa": 5413675344,
+"vtblEa": 5404101464,
+"pointer": false
+},
+{
+"cls": "Client::Game::UI::WeatherForecast",
+"instEa": 5413675840,
+"vtblEa": 5404101472,
+"pointer": false
+},
+{
+"cls": "Client::Game::UI::TripleTriad",
+"instEa": 5413675880,
+"vtblEa": 5404101488,
+"pointer": false
+},
+{
+"cls": "Client::Game::UI::QTE",
+"instEa": 5413690088,
+"vtblEa": 5404101512,
+"pointer": false
+},
+{
+"cls": "Client::Game::UI::NpcYell",
+"instEa": 5413690184,
+"vtblEa": 5404101568,
+"pointer": false
+},
+{
+"cls": "Client::Game::ActionManager",
+"instEa": 5411354816,
+"vtblEa": 5403920272,
+"pointer": false
+},
+{
+"cls": "Client::Sound::SoundManager",
+"instEa": 5413359784,
+"vtblEa": 5403704848,
+"pointer": true
+},
+{
+"cls": "Client::System::Framework::TaskManager",
+"instEa": 5411648288,
+"vtblEa": 5403374472,
+"pointer": true
+},
+{
+"cls": "Client::System::Framework::Framework",
+"instEa": 5411642664,
+"vtblEa": 5403459112,
+"pointer": true
+},
+{
+"cls": "Component::Exd::ExdEnvironment",
+"instEa": 5418511544,
+"vtblEa": 5403789632,
+"pointer": true
+},
+{
+"cls": "Client::System::Input::Cursor",
+"instEa": 5411642632,
+"vtblEa": 5403454648,
+"pointer": true
+},
+{
+"cls": "Client::UI::Info::InfoProxyCrossRealm",
+"instEa": 5413584000,
+"vtblEa": 5403948864,
+"pointer": true
+},
+{
+"cls": "Client::System::Streaming::StreamingPlayer",
+"instEa": 5411680928,
+"vtblEa": 5403539304,
+"pointer": true
+},
+{
+"cls": "Client::Graphics::Environment::EnvManager",
+"instEa": 5411670176,
+"vtblEa": 5403417800,
+"pointer": true
+},
+{
+"cls": "Client::System::Threading::ThreadManager",
+"instEa": 5411680952,
+"vtblEa": 5403553104,
+"pointer": true
+},
+{
+"cls": "Client::System::File::FileHandleManager",
+"instEa": 5413359920,
+"vtblEa": 5403747344,
+"pointer": true
+},
+{
+"cls": "Client::System::File::FileManager",
+"instEa": 5413359928,
+"vtblEa": 5403747408,
+"pointer": true
+},
+{
+"cls": "Client::Graphics::AllocatorManager",
+"instEa": 5411672792,
+"vtblEa": 5403459008,
+"pointer": true
+},
+{
+"cls": "Client::Graphics::Render::GraphicsConfig",
+"instEa": 5411670128,
+"vtblEa": 5403607224,
+"pointer": true
+},
+{
+"cls": "Client::Graphics::Render::OffscreenRenderingManager",
+"instEa": 5413343696,
+"vtblEa": 5403607824,
+"pointer": true
+},
+{
+"cls": "Client::Graphics::Render::Manager",
+"instEa": 5411667872,
+"vtblEa": 5403609552,
+"pointer": true
+},
+{
+"cls": "Client::Graphics::Render::ShadowManager",
+"instEa": 5411670144,
+"vtblEa": 5403609576,
+"pointer": true
+},
+{
+"cls": "Client::Graphics::PostEffect::PostEffectManager",
+"instEa": 5411670168,
+"vtblEa": 5403667992,
+"pointer": true
+},
+{
+"cls": "Client::Graphics::JobSystem<Apricot::Engine::Core>",
+"instEa": 5413347840,
+"vtblEa": 5403684840,
+"pointer": false
+},
+{
+"cls": "Client::Graphics::Scene::World",
+"instEa": 5411672816,
+"vtblEa": 5403736624,
+"pointer": true
+},
+{
+"cls": "Client::Graphics::Scene::CameraManager",
+"instEa": 5411672824,
+"vtblEa": 5403736904,
+"pointer": true
+},
+{
+"cls": "Client::Graphics::Scene::CharacterUtility",
+"instEa": 5411672832,
+"vtblEa": 5403737360,
+"pointer": true
+},
+{
+"cls": "Client::System::Task::SpursJobEntityWorkerThread",
+"instEa": 5413450832,
+"vtblEa": 5403785152,
+"pointer": true
+},
+{
+"cls": "Client::Game::Control::TargetSystem",
+"instEa": 5413385728,
+"vtblEa": 5403794968,
+"pointer": false
+},
+{
+"cls": "Client::Game::Control::MoveControl::MoveControllerSubMemberForMine",
+"instEa": 5413414192,
+"vtblEa": 5405250512,
+"pointer": false
+},
+{
+"cls": "Component::GUI::AtkStage",
+"instEa": 5413416144,
+"vtblEa": 5403806824,
+"pointer": true
+},
+{
+"cls": "Client::LayoutEngine::LayoutWorld",
+"instEa": 5413417440,
+"vtblEa": 5403823960,
+"pointer": true
+},
+{
+"cls": "Client::Game::Event::EventHandlerSelector",
+"instEa": 5411378800,
+"vtblEa": 5404015976,
+"pointer": false
+},
+{
+"cls": "Client::Game::Event::ShopEventHandler::YesNoProxy",
+"instEa": 5411449136,
+"vtblEa": 5405201928,
+"pointer": false
+},
+{
+"cls": "Client::Game::LobbyCamera",
+"instEa": 5413359984,
+"vtblEa": 5405283368,
+"pointer": true
+},
+{
+"cls": "Client::System::Scheduler::ActionTimelineManager",
+"instEa": 5413743824,
+"vtblEa": 5405306288,
+"pointer": true
+},
+{
+"cls": "SQEX::CDev::Engine::Sd::Driver::SoundDriver",
+"instEa": 5418346240,
+"vtblEa": 5408064208,
+"pointer": true
+},
+{
+"cls": "Client::System::Memory::IMemorySpace",
+"instEa": 5411670320,
+"vtblEa": 5403421360,
+"pointer": true
+},
+{
+"cls": "Client::System::Memory::Regular::DefaultSpace",
+"instEa": 5411670424,
+"vtblEa": 5403421736,
+"pointer": false
+}
+]

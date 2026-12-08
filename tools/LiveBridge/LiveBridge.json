@@ -1,0 +1,18 @@
+{
+  "Name": "Live Bridge",
+  "Author": "pulip",
+  "Punchline": "Read-only live query bridge for reverse-engineering.",
+  "Description": "Polls global/bridge/cmd.json and answers in out.json. Supports memory reads, object->vtable lookups, struct field listings, and a reachable-object probe. Read-only: never writes game memory and never calls game code.",
+  "InternalName": "LiveBridge",
+  "AssemblyVersion": "1.0.0.0",
+  "RepoUrl": "",
+  "ApplicableVersion": "any",
+  "DalamudApiLevel": 15,
+  "LoadRequiredState": 0,
+  "LoadPriority": 0,
+  "CanUnloadAsync": false,
+  "IsTestingExclusive": false,
+  "DownloadLinkInstall": "",
+  "DownloadLinkUpdate": "",
+  "DownloadLinkTesting": ""
+}
