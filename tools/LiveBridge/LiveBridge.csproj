@@ -16,6 +16,14 @@
       <HintPath>..\..\Dalamud\bin\Release\Dalamud.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="FFXIVClientStructs">
+      <HintPath>..\..\Dalamud\bin\Release\FFXIVClientStructs.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="InteropGenerator.Runtime">
+      <HintPath>..\..\Dalamud\bin\Release\InteropGenerator.Runtime.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
 
 </Project>

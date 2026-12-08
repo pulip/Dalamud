@@ -8,7 +8,12 @@ using System.Text.Json;
 using System.Threading;
 
 using Dalamud;
+using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Plugin;
+using Dalamud.Plugin.Ipc;
+using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Component.GUI;
 
 namespace LiveBridge;
 
@@ -21,17 +26,28 @@ namespace LiveBridge;
 /// </summary>
 public sealed class LiveBridgePlugin : IDalamudPlugin
 {
-    private const string Dir = @"C:\Users\gyeoul\Documents\dev\FFXIV\global\bridge";
+    private const string Dir = @"C:\Users\gyeoul\Documents\dev\FFXIV\global\bridge_kr";
     private static readonly string CmdPath = Path.Combine(Dir, "cmd.json");
     private static readonly string OutPath = Path.Combine(Dir, "out.json");
     private static readonly string StatePath = Path.Combine(Dir, "state.txt");
 
+    private readonly IDalamudPluginInterface pluginInterface;
+    private readonly IClientState clientState;
+    private readonly IObjectTable objectTable;
+    private readonly ICondition condition;
+    private readonly IFramework framework;
     private readonly Timer timer;
     private long lastStamp;
     private int busy;
 
-    public LiveBridgePlugin()
+    public LiveBridgePlugin(IDalamudPluginInterface pluginInterface, IClientState clientState, IObjectTable objectTable,
+        ICondition condition, IFramework framework)
     {
+        this.pluginInterface = pluginInterface;
+        this.clientState = clientState;
+        this.objectTable = objectTable;
+        this.condition = condition;
+        this.framework = framework;
         Directory.CreateDirectory(Dir);
         this.timer = new Timer(_ => this.Tick(), null, 250, 250);
     }
@@ -100,6 +116,8 @@ public sealed class LiveBridgePlugin : IDalamudPlugin
         {
             case "module":
                 return new { baseAddr = "0x" + ModuleBase.ToString("X"), imageBase = "0x140000000", aslr = ModuleBase != 0x140000000L };
+            case "modules":
+                return this.OpModules();
             case "vtbl":
                 return this.OpVtbl(op);
             case "read":
@@ -122,10 +140,169 @@ public sealed class LiveBridgePlugin : IDalamudPlugin
                 return this.OpScanPtr(op);
             case "vcall":
                 return this.OpVCall(op);
+            case "findptrarray":
+                return this.OpFindPtrArray(op);
+            case "scanseq":
+                return this.OpScanSeq(op);
+            case "scanseqmulti":
+                return this.OpScanSeqMulti(op);
+            case "live":
+                return this.OpLive();
+            case "addons":
+                return this.OpAddons(op);
+            case "ipc":
+                return this.OpIpc(op);
             case "echo":
                 return new { echo = true };
             default:
                 return new { error = "unknown op: " + kind };
+        }
+    }
+
+    /// <summary>
+    /// One-shot snapshot of the live client: territory, player, conditions, open UI addons,
+    /// and the IPC state of the plugins involved in quest automation.
+    /// </summary>
+    private object OpLive()
+    {
+        return this.framework.RunOnFrameworkThread(() =>
+        {
+            var result = new Dictionary<string, object?>();
+            try
+            {
+                result["territory"] = this.clientState.TerritoryType;
+                result["map"] = this.clientState.MapId;
+                var player = this.objectTable.LocalPlayer;
+                result["player"] = player == null
+                    ? null
+                    : new
+                    {
+                        name = player.Name.ToString(),
+                        x = Math.Round(player.Position.X, 3),
+                        y = Math.Round(player.Position.Y, 3),
+                        z = Math.Round(player.Position.Z, 3),
+                    };
+                result["conditions"] = this.ConditionSnapshot();
+                result["addons"] = new Dictionary<string, object?>
+                {
+                    ["SelectYesno"] = this.AddonSnapshot("SelectYesno"),
+                    ["SelectString"] = this.AddonSnapshot("SelectString"),
+                    ["Talk"] = this.AddonSnapshot("Talk"),
+                    ["JournalAccept"] = this.AddonSnapshot("JournalAccept"),
+                    ["JournalResult"] = this.AddonSnapshot("JournalResult"),
+                };
+                result["ipc"] = new Dictionary<string, object?>
+                {
+                    ["Questionable.IsRunning"] = this.IpcProbe<bool>("Questionable.IsRunning"),
+                    ["Questionable.GetCurrentQuestId"] = this.IpcProbe<string>("Questionable.GetCurrentQuestId"),
+                    ["TextAdvance.IsInExternalControl"] = this.IpcProbe<bool>("TextAdvance.IsInExternalControl"),
+                    ["vnavmesh.Nav.IsReady"] = this.IpcProbe<bool>("vnavmesh.Nav.IsReady"),
+                    ["vnavmesh.Nav.BuildProgress"] = this.IpcProbe<float>("vnavmesh.Nav.BuildProgress"),
+                    ["vnavmesh.Path.IsRunning"] = this.IpcProbe<bool>("vnavmesh.Path.IsRunning"),
+                };
+            }
+            catch (Exception ex)
+            {
+                result["error"] = ex.ToString();
+            }
+
+            return (object)result;
+        }).GetAwaiter().GetResult();
+    }
+
+    private object OpAddons(JsonElement op)
+    {
+        var names = op.TryGetProperty("names", out var namesElement) && namesElement.ValueKind == JsonValueKind.Array
+            ? namesElement.EnumerateArray().Select(x => x.GetString() ?? string.Empty).ToArray()
+            : ["SelectYesno", "SelectString", "Talk", "JournalAccept", "JournalResult"];
+
+        return this.framework.RunOnFrameworkThread(() =>
+        {
+            var result = new Dictionary<string, object?>();
+            foreach (var name in names)
+                result[name] = this.AddonSnapshot(name);
+            return (object)result;
+        }).GetAwaiter().GetResult();
+    }
+
+    private unsafe object AddonSnapshot(string name)
+    {
+        var manager = RaptureAtkUnitManager.Instance();
+        if (manager == null)
+            return new { present = false, error = "no AtkUnitManager" };
+
+        var addon = manager->GetAddonByName(name);
+        if (addon == null)
+            return new { present = false };
+
+        var values = new List<string>();
+        var count = addon->AtkValuesCount;
+        for (var i = 0; i < count && i < 16; i++)
+            values.Add(addon->AtkValues == null ? string.Empty : addon->AtkValues[i].GetValueAsString());
+
+        return new
+        {
+            present = true,
+            visible = addon->IsVisible,
+            values,
+        };
+    }
+
+    private Dictionary<string, bool> ConditionSnapshot()
+    {
+        ConditionFlag[] flags =
+        [
+            ConditionFlag.Unconscious,
+            ConditionFlag.Mounted,
+            ConditionFlag.Occupied,
+            ConditionFlag.InCombat,
+            ConditionFlag.OccupiedInEvent,
+            ConditionFlag.OccupiedInQuestEvent,
+            ConditionFlag.BoundByDuty,
+            ConditionFlag.BoundByDuty56,
+            ConditionFlag.OccupiedInCutSceneEvent,
+            ConditionFlag.BetweenAreas,
+            ConditionFlag.BetweenAreas51,
+            ConditionFlag.WatchingCutscene,
+            ConditionFlag.WatchingCutscene78,
+            ConditionFlag.InFlight,
+            ConditionFlag.InDeepDungeon,
+        ];
+
+        var result = new Dictionary<string, bool>();
+        foreach (var flag in flags)
+            result[flag.ToString()] = this.condition[flag];
+        return result;
+    }
+
+    private object OpIpc(JsonElement op)
+    {
+        var name = op.TryGetProperty("name", out var nameElement) ? nameElement.GetString() : null;
+        if (string.IsNullOrWhiteSpace(name))
+            return new { error = "bad name" };
+
+        var type = op.TryGetProperty("type", out var typeElement) ? typeElement.GetString() : "bool";
+        return type switch
+        {
+            "string" => this.IpcProbe<string>(name),
+            "float" => this.IpcProbe<float>(name),
+            "int" => this.IpcProbe<int>(name),
+            _ => this.IpcProbe<bool>(name),
+        };
+    }
+
+    private object IpcProbe<T>(string name)
+    {
+        try
+        {
+            ICallGateSubscriber<T> subscriber = this.pluginInterface.GetIpcSubscriber<T>(name);
+            if (!subscriber.HasFunction)
+                return new { name, ok = false, error = "no function" };
+            return new { name, ok = true, value = subscriber.InvokeFunc() };
+        }
+        catch (Exception ex)
+        {
+            return new { name, ok = false, error = ex.GetType().Name + ": " + ex.Message };
         }
     }
 
@@ -157,6 +334,25 @@ public sealed class LiveBridgePlugin : IDalamudPlugin
             value = ModuleBase + (value - 0x140000000L);
 
         return true;
+    }
+
+    /// <summary>List loaded modules with base/size, to identify where a pointer lives.</summary>
+    private object OpModules()
+    {
+        var list = new List<object>();
+        using var proc = System.Diagnostics.Process.GetCurrentProcess();
+        foreach (System.Diagnostics.ProcessModule m in proc.Modules)
+        {
+            list.Add(new
+            {
+                name = m.ModuleName,
+                baseAddr = "0x" + m.BaseAddress.ToInt64().ToString("X"),
+                size = "0x" + m.ModuleMemorySize.ToString("X"),
+                end = "0x" + (m.BaseAddress.ToInt64() + m.ModuleMemorySize).ToString("X"),
+            });
+        }
+
+        return new { count = list.Count, modules = list };
     }
 
     private static long moduleBase = -1;
@@ -377,6 +573,261 @@ public sealed class LiveBridgePlugin : IDalamudPlugin
         };
     }
 
+    /// <summary>
+    /// Find runs of consecutive heap pointers whose targets start with a module-range pointer
+    /// (i.e. arrays of polymorphic objects). Used to locate containers such as the agent array.
+    /// </summary>
+    private object OpFindPtrArray(JsonElement op)
+    {
+        if (!TryAddr(op, "start", out var start) || !TryAddr(op, "end", out var end))
+            return new { error = "bad range" };
+
+        var minRun = op.TryGetProperty("minRun", out var mr) ? mr.GetInt32() : 8;
+        var maxRuns = op.TryGetProperty("limit", out var lm) ? lm.GetInt32() : 8;
+        var requireVtbl = !(op.TryGetProperty("requireVtbl", out var rv) && rv.ValueKind == JsonValueKind.False);
+        var modEnd = ModuleBase + (long)System.Diagnostics.Process.GetCurrentProcess().MainModule!.ModuleMemorySize;
+
+        var runs = new List<object>();
+        long i = start;
+        while (i + 8 <= end && runs.Count < maxRuns)
+        {
+            if (!SafeMemory.Read(new IntPtr(i), out long p) || p < 0x10000 || p >= modEnd)
+            {
+                i += 8;
+                continue;
+            }
+
+            // candidate start of a run
+            var count = 0;
+            var j = i;
+            while (j + 8 <= end)
+            {
+                if (!SafeMemory.Read(new IntPtr(j), out long q) || q < 0x10000 || q >= modEnd)
+                    break;
+                if (requireVtbl)
+                {
+                    if (!SafeMemory.Read(new IntPtr(q), out long v) || v < ModuleBase || v >= modEnd)
+                        break;
+                }
+                count++;
+                j += 8;
+            }
+
+            if (count >= minRun)
+            {
+                runs.Add(new
+                {
+                    offset = "0x" + (i - start).ToString("X"),
+                    addr = "0x" + i.ToString("X"),
+                    count,
+                });
+                i = j;
+            }
+            else
+            {
+                i += 8;
+            }
+        }
+
+        return new { start = "0x" + start.ToString("X"), runs };
+    }
+
+    /// <summary>
+    /// Find an array of qwords matching fixed (index, value) pairs - used to locate the
+    /// image vtable that a shadow (hooked) vtable was copied from. Values are live addresses.
+    /// </summary>
+    private object OpScanSeq(JsonElement op)
+    {
+        if (!op.TryGetProperty("entries", out var arr) || arr.ValueKind != JsonValueKind.Array)
+            return new { error = "bad entries" };
+
+        var entries = new List<(int Index, long Value)>();
+        foreach (var e in arr.EnumerateArray())
+        {
+            var idx = e.GetProperty("index").GetInt32();
+            var vs = e.GetProperty("value").GetString()!;
+            var v = vs.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                ? long.Parse(vs.Substring(2), System.Globalization.NumberStyles.HexNumber)
+                : long.Parse(vs);
+            entries.Add((idx, v));
+        }
+
+        if (entries.Count == 0)
+            return new { error = "empty entries" };
+
+        var modSize = (long)System.Diagnostics.Process.GetCurrentProcess().MainModule!.ModuleMemorySize;
+        var start = TryAddr(op, "start", out var s) ? s : ModuleBase;
+        var end = TryAddr(op, "end", out var e2) ? e2 : ModuleBase + modSize;
+        var limit = op.TryGetProperty("limit", out var lm) ? lm.GetInt32() : 8;
+        var minIndex = entries.Min(x => x.Index);
+        var maxIndex = entries.Max(x => x.Index);
+        var anchor = entries[0];
+
+        var hits = new List<object>();
+        const int block = 0x100000;
+
+        for (var pos = start; pos < end && hits.Count < limit; pos += block)
+        {
+            var size = (int)Math.Min(block, end - pos);
+            if (size < 8 || !SafeMemory.ReadBytes(new IntPtr(pos), size, out var bytes))
+                continue;
+
+            for (var i = 0; i + 8 <= bytes.Length; i += 8)
+            {
+                if (BitConverter.ToInt64(bytes, i) != anchor.Value)
+                    continue;
+
+                var candidate = pos + i - (anchor.Index * 8);
+                if (candidate < start || candidate + (maxIndex * 8) + 8 > end)
+                    continue;
+
+                var ok = true;
+                foreach (var (index, value) in entries)
+                {
+                    if (!SafeMemory.Read(new IntPtr(candidate + (index * 8)), out long got) || got != value)
+                    {
+                        ok = false;
+                        break;
+                    }
+                }
+
+                if (!ok)
+                    continue;
+
+                hits.Add(new
+                {
+                    live = "0x" + candidate.ToString("X"),
+                    rva = "0x" + (candidate - ModuleBase + 0x140000000L).ToString("X"),
+                });
+
+                if (hits.Count >= limit)
+                    break;
+            }
+        }
+
+        return new { start = "0x" + start.ToString("X"), end = "0x" + end.ToString("X"), hits };
+    }
+
+    /// <summary>
+    /// Match many shadow-vtable signatures against the module in a single pass.
+    /// Input: sigs:[{id, entries:[{index,value}]}]; values are live addresses.
+    /// </summary>
+    private object OpScanSeqMulti(JsonElement op)
+    {
+        if (!op.TryGetProperty("sigs", out var sigsEl) || sigsEl.ValueKind != JsonValueKind.Array)
+            return new { error = "bad sigs" };
+
+        var sigs = new List<(string Id, List<(int Index, long Value)> Entries)>();
+        foreach (var s in sigsEl.EnumerateArray())
+        {
+            var id = s.GetProperty("id").GetString()!;
+            var list = new List<(int, long)>();
+            foreach (var e in s.GetProperty("entries").EnumerateArray())
+            {
+                var idx = e.GetProperty("index").GetInt32();
+                var vs = e.GetProperty("value").GetString()!;
+                var v = vs.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                    ? long.Parse(vs.Substring(2), System.Globalization.NumberStyles.HexNumber)
+                    : long.Parse(vs);
+                list.Add((idx, v));
+            }
+
+            if (list.Count >= 2)
+                sigs.Add((id, list));
+        }
+
+        if (sigs.Count == 0)
+            return new { error = "no usable sigs" };
+
+        // Choose the rarest entry as the anchor for each signature.
+        var freq = new Dictionary<long, int>();
+        foreach (var s in sigs)
+            foreach (var (_, v) in s.Entries)
+                freq[v] = freq.TryGetValue(v, out var f) ? f + 1 : 1;
+
+        var anchors = new Dictionary<long, List<(string Id, List<(int Index, long Value)> Entries, int AnchorIndex)>>();
+        foreach (var (id, entries) in sigs)
+        {
+            var anchor = entries.OrderBy(e => freq[e.Value]).First();
+            if (!anchors.TryGetValue(anchor.Value, out var list))
+            {
+                list = new List<(string, List<(int, long)>, int)>();
+                anchors[anchor.Value] = list;
+            }
+
+            list.Add((id, entries, anchor.Index));
+        }
+
+        var modSize = (long)System.Diagnostics.Process.GetCurrentProcess().MainModule!.ModuleMemorySize;
+        var start = TryAddr(op, "start", out var st) ? st : ModuleBase;
+        var end = TryAddr(op, "end", out var en) ? en : ModuleBase + modSize;
+        var perSig = op.TryGetProperty("limit", out var lm) ? lm.GetInt32() : 4;
+        var hits = new Dictionary<string, List<object>>();
+        var hitAddrs = new Dictionary<string, HashSet<long>>();
+        const int block = 0x100000;
+
+        for (var pos = start; pos < end; pos += block)
+        {
+            var size = (int)Math.Min(block, end - pos);
+            if (size < 8 || !SafeMemory.ReadBytes(new IntPtr(pos), size, out var bytes))
+                continue;
+
+            for (var i = 0; i + 8 <= bytes.Length; i += 8)
+            {
+                var val = BitConverter.ToInt64(bytes, i);
+                if (!anchors.TryGetValue(val, out var list))
+                    continue;
+
+                var anchorPos = pos + i;
+                foreach (var (id, entries, anchorIndex) in list)
+                {
+                    if (!hits.TryGetValue(id, out var idHits))
+                    {
+                        idHits = new List<object>();
+                        hits[id] = idHits;
+                        hitAddrs[id] = new HashSet<long>();
+                    }
+
+                    if (idHits.Count >= perSig)
+                        continue;
+
+                    var candidate = anchorPos - (anchorIndex * 8);
+                    if (candidate < start || candidate + 8 > end)
+                        continue;
+                    if (!hitAddrs[id].Add(candidate))
+                        continue;
+
+                    var ok = true;
+                    foreach (var (index, value) in entries)
+                    {
+                        if (!SafeMemory.Read(new IntPtr(candidate + (index * 8)), out long got) || got != value)
+                        {
+                            ok = false;
+                            break;
+                        }
+                    }
+
+                    if (!ok)
+                        continue;
+
+                    idHits.Add(new
+                    {
+                        live = "0x" + candidate.ToString("X"),
+                        rva = "0x" + (candidate - ModuleBase + 0x140000000L).ToString("X"),
+                    });
+                }
+            }
+        }
+
+        var results = sigs.Select(s => new
+        {
+            id = s.Id,
+            hits = hits.TryGetValue(s.Id, out var h) ? h : new List<object>(),
+        }).ToList();
+
+        return new { start = "0x" + start.ToString("X"), end = "0x" + end.ToString("X"), results };
+    }
+
     /// <summary>Scan a memory range for a qword value (block reads, read-only).</summary>
     private object OpScanPtr(JsonElement op)
     {
@@ -443,8 +894,9 @@ public sealed class LiveBridgePlugin : IDalamudPlugin
         var maxDepth = op.TryGetProperty("depth", out var dp) ? dp.GetInt32() : 8;
         var maxObjects = op.TryGetProperty("max", out var mo) ? mo.GetInt32() : 200000;
         var limit = op.TryGetProperty("limit", out var lm) ? lm.GetInt32() : 10;
+        var harvest = op.TryGetProperty("harvest", out var hv) && hv.ValueKind == JsonValueKind.True;
 
-        if (string.IsNullOrWhiteSpace(typeName))
+        if (!harvest && string.IsNullOrWhiteSpace(typeName))
             return new { error = "bad type" };
         if (dataPath == null || !File.Exists(dataPath))
             return new { error = "missing data file" };
@@ -458,8 +910,9 @@ public sealed class LiveBridgePlugin : IDalamudPlugin
             .GroupBy(x => Canon(x.FullName!))
             .ToDictionary(g => g.Key, g => g.First());
 
-        var wanted = Canon(typeName);
-        if (!byName.TryGetValue(wanted, out var wantType))
+        Type? wantType = null;
+        var wanted = typeName == null ? null : Canon(typeName);
+        if (!harvest && (wanted == null || !byName.TryGetValue(wanted, out wantType)))
             return new { error = "type not found: " + typeName };
 
         var roots = new List<(Type T, IntPtr Ptr)>();
@@ -507,6 +960,9 @@ public sealed class LiveBridgePlugin : IDalamudPlugin
         foreach (var r in roots)
             queue.Enqueue((r.T, r.Ptr, 0));
 
+        var modSize = (long)System.Diagnostics.Process.GetCurrentProcess().MainModule!.ModuleMemorySize;
+        var imageVt = new Dictionary<long, (int Count, long Sample, string Type)>();
+        var shadowVt = new Dictionary<long, (int Count, long Sample, List<(int, long)> Entries)>();
         var found = new List<object>();
         while (queue.Count > 0 && seen.Count < maxObjects && found.Count < limit)
         {
@@ -514,7 +970,7 @@ public sealed class LiveBridgePlugin : IDalamudPlugin
             if (!seen.Add((ct.FullName!, ptr.ToInt64())))
                 continue;
 
-            if (wanted == Canon(ct.FullName!))
+            if (!harvest && wanted == Canon(ct.FullName!))
             {
                 SafeMemory.Read(ptr, out long v);
                 var rva = v == 0 ? 0 : v - ModuleBase + 0x140000000L;
@@ -526,6 +982,35 @@ public sealed class LiveBridgePlugin : IDalamudPlugin
                 });
                 if (found.Count >= limit)
                     break;
+            }
+
+            if (harvest && SafeMemory.Read(ptr, out long hv0) && hv0 != 0)
+            {
+                if (hv0 >= ModuleBase && hv0 < ModuleBase + modSize)
+                {
+                    var key = hv0 - ModuleBase + 0x140000000L;
+                    imageVt[key] = imageVt.TryGetValue(key, out var iv)
+                        ? (iv.Count + 1, iv.Sample, iv.Type)
+                        : (1, ptr.ToInt64(), ct.FullName ?? ct.Name);
+                }
+                else if (hv0 >= 0x10000)
+                {
+                    var ents = new List<(int, long)>();
+                    for (var i = 0; i < 64; i++)
+                    {
+                        if (!SafeMemory.Read(new IntPtr(hv0 + (i * 8)), out long q) || q == 0)
+                            break;
+                        if (q >= ModuleBase && q < ModuleBase + modSize)
+                            ents.Add((i, q));
+                    }
+
+                    if (ents.Count >= 2)
+                    {
+                        shadowVt[hv0] = shadowVt.TryGetValue(hv0, out var sv)
+                            ? (sv.Count + 1, sv.Sample, sv.Entries)
+                            : (1, ptr.ToInt64(), ents);
+                    }
+                }
             }
 
             if (depth >= maxDepth)
@@ -573,7 +1058,31 @@ public sealed class LiveBridgePlugin : IDalamudPlugin
             }
         }
 
-        return new { type = wantType.FullName, objects = found.Count, found, visited = seen.Count };
+        if (harvest)
+        {
+            return new
+            {
+                type = "*",
+                objects = seen.Count,
+                visited = seen.Count,
+                imageVtables = imageVt.Select(kv => new
+                {
+                    vtbl = "0x" + kv.Key.ToString("X"),
+                    count = kv.Value.Count,
+                    sample = "0x" + kv.Value.Sample.ToString("X"),
+                    type = kv.Value.Type,
+                }).ToList(),
+                shadowVtables = shadowVt.Select(kv => new
+                {
+                    shadow = "0x" + kv.Key.ToString("X"),
+                    count = kv.Value.Count,
+                    sample = "0x" + kv.Value.Sample.ToString("X"),
+                    entries = kv.Value.Entries.Select(e => new { index = e.Item1, value = "0x" + e.Item2.ToString("X") }).ToList(),
+                }).ToList(),
+            };
+        }
+
+        return new { type = wantType!.FullName, objects = found.Count, found, visited = seen.Count };
     }
 
     /// <summary>InteropGenerator's Pointer&lt;T&gt; wrapper stores T* at offset 0.</summary>
