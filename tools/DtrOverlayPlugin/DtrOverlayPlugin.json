@@ -1,0 +1,18 @@
+{
+  "Name": "DTR Overlay",
+  "Author": "pulip",
+  "Punchline": "Draws Dalamud DTR bar entries as a movable ImGui overlay instead of native server info bar nodes.",
+  "Description": "Registers as an external DTR bar renderer with Dalamud. Plugin entries added through IDtrBar are drawn in a movable overlay anchored next to the native server info bar until dragged to a free position. Open its configuration to reset the overlay position back to the server info bar.",
+  "InternalName": "DtrOverlayPlugin",
+  "AssemblyVersion": "1.0.0.0",
+  "RepoUrl": "",
+  "ApplicableVersion": "any",
+  "DalamudApiLevel": 15,
+  "LoadRequiredState": 0,
+  "LoadPriority": 0,
+  "CanUnloadAsync": false,
+  "IsTestingExclusive": false,
+  "DownloadLinkInstall": "",
+  "DownloadLinkUpdate": "",
+  "DownloadLinkTesting": ""
+}
