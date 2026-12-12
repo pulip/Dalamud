@@ -55,7 +55,7 @@ internal class DtrBarWidget : IDataWindowWidget, IDisposable
                     () =>
                     {
                         var n = $"DtrBarWidgetTest{Random.Shared.NextInt64(8)}";
-                        dbar.Get(n, n[^5..]);
+                        dbar.Get(n, n[^5..]).Shown = true;
                         fw.DelayTicks(1, ct.Token).Wait(ct.Token);
                     },
                     () =>
@@ -66,7 +66,7 @@ internal class DtrBarWidget : IDataWindowWidget, IDisposable
                     () =>
                     {
                         var n = $"DtrBarWidgetTest{Random.Shared.NextInt64(8)}_";
-                        dbar.Get(n, n[^6..]);
+                        dbar.Get(n, n[^6..]).Shown = true;
                     },
                     () =>
                     {
@@ -174,6 +174,7 @@ internal class DtrBarWidget : IDataWindowWidget, IDisposable
             if (ImGui.Button($"Add###{title}"))
             {
                 entry = dtrBar.Get(title, title);
+                entry.Shown = true;
             }
         }
     }

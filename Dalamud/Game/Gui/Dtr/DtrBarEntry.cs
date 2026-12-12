@@ -105,7 +105,7 @@ internal sealed unsafe class DtrBarEntry : IDisposable, IDtrBarEntry
 {
     private readonly DalamudConfiguration configuration;
 
-    private bool shownBacking = true;
+    private bool shownBacking = false;
     private SeString? textBacking;
 
     /// <summary>
@@ -183,14 +183,22 @@ internal sealed unsafe class DtrBarEntry : IDisposable, IDtrBarEntry
 
     /// <inheritdoc/>
     public (Vector2 Min, Vector2 Max) ScreenBounds
-        => this.TextNode switch
+    {
+        get
         {
-            null => default,
-            var node => node->IsVisible()
-                            ? (new(node->ScreenX, node->ScreenY),
+            if (this.TextNode != null)
+            {
+                var node = this.TextNode;
+                return node->IsVisible()
+                           ? (new(node->ScreenX, node->ScreenY),
                                   new(node->ScreenX + node->GetWidth(), node->ScreenY + node->GetHeight()))
-                            : default,
-        };
+                           : default;
+            }
+
+            // Entries are rendered in the ImGui overlay; report the bounds captured while drawing them.
+            return this.HasOverlayBounds ? (this.LastScreenMin, this.LastScreenMax) : default;
+        }
+    }
 
     /// <summary>
     /// Gets or sets the internal text node of this entry.
@@ -221,6 +229,21 @@ internal sealed unsafe class DtrBarEntry : IDisposable, IDtrBarEntry
     /// Gets or sets the plugin that owns this entry.
     /// </summary>
     internal LocalPlugin? OwnerPlugin { get; set; }
+
+    /// <summary>
+    /// Gets or sets the minimum screen position captured while drawing this entry in the overlay.
+    /// </summary>
+    internal Vector2 LastScreenMin { get; set; }
+
+    /// <summary>
+    /// Gets or sets the maximum screen position captured while drawing this entry in the overlay.
+    /// </summary>
+    internal Vector2 LastScreenMax { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether overlay screen bounds have been captured for this entry.
+    /// </summary>
+    internal bool HasOverlayBounds { get; set; }
 
     /// <summary>
     /// Remove this entry from the bar.
