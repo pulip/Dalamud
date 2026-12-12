@@ -94,7 +94,21 @@ public unsafe class CharacterData
     /// <summary>
     /// Gets the primary client language of the character.
     /// </summary>
-    public ClientLanguage ClientLanguage => (ClientLanguage)this.Struct->ClientLanguage;
+    public ClientLanguage ClientLanguage => this.Struct->ClientLanguage switch
+    {
+        // FFXIVClientStructs language IDs: Jp0 En1 De2 Fr3 Chs4 Cht5 Ko6. Dalamud's ClientLanguage
+        // diverges from Korean onwards (Korean is 4 here), so map explicitly instead of casting.
+        InfoProxyCommonList.CharacterData.Language.Jp => ClientLanguage.Japanese,
+        InfoProxyCommonList.CharacterData.Language.En => ClientLanguage.English,
+        InfoProxyCommonList.CharacterData.Language.De => ClientLanguage.German,
+        InfoProxyCommonList.CharacterData.Language.Fr => ClientLanguage.French,
+        InfoProxyCommonList.CharacterData.Language.Chs => ClientLanguage.ChineseSimplified,
+        InfoProxyCommonList.CharacterData.Language.Cht => ClientLanguage.ChineseTraditional,
+        InfoProxyCommonList.CharacterData.Language.Ko => ClientLanguage.Korean,
+        // Language.None (0xFF) and any future IDs have no Dalamud name yet; pass the raw value through
+        // rather than mislabelling it with a defined member.
+        _ => (ClientLanguage)(byte)this.Struct->ClientLanguage,
+    };
 
     /// <summary>
     /// Gets the supported language mask of the character.
@@ -109,10 +123,23 @@ public unsafe class CharacterData
         get
         {
             var languages = new List<ClientLanguage>();
-            for (var i = 0; i < 4; i++)
+            // LanguageMask bits follow the FFXIVClientStructs IDs: Jp0 En1 De2 Fr3 Chs4 Cht5 Ko6.
+            // Dalamud's ClientLanguage diverges from Korean onwards, so map the bit explicitly.
+            for (var i = 0; i < 7; i++)
             {
-                if ((this.LanguageMask & (1 << i)) != 0)
-                    languages.Add((ClientLanguage)i);
+                if ((this.LanguageMask & (1 << i)) == 0)
+                    continue;
+
+                languages.Add(i switch
+                {
+                    0 => ClientLanguage.Japanese,
+                    1 => ClientLanguage.English,
+                    2 => ClientLanguage.German,
+                    3 => ClientLanguage.French,
+                    4 => ClientLanguage.ChineseSimplified,
+                    5 => ClientLanguage.ChineseTraditional,
+                    _ => ClientLanguage.Korean,
+                });
             }
 
             return languages;

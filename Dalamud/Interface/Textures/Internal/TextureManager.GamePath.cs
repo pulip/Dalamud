@@ -33,6 +33,8 @@ internal sealed partial class TextureManager
             ClientLanguage.German => "de/",
             ClientLanguage.French => "fr/",
             ClientLanguage.Korean => "ko/",
+            ClientLanguage.ChineseSimplified => "chs/",
+            ClientLanguage.ChineseTraditional => "cht/",
             _ => null,
         };
 

@@ -415,8 +415,20 @@ namespace Dalamud.Injector
             {
                 clientLanguage = ClientLanguage.Korean;
             }
+            else if (languageStr[0..(len = Math.Min(languageStr.Length, (key = "chs").Length))] == key[0..len]
+                     || languageStr[0..(len = Math.Min(languageStr.Length, (key = "简体中文").Length))] == key[0..len])
+            {
+                clientLanguage = ClientLanguage.ChineseSimplified;
+            }
+            else if (languageStr[0..(len = Math.Min(languageStr.Length, (key = "cht").Length))] == key[0..len]
+                     || languageStr[0..(len = Math.Min(languageStr.Length, (key = "繁體中文").Length))] == key[0..len])
+            {
+                clientLanguage = ClientLanguage.ChineseTraditional;
+            }
             else if (int.TryParse(languageStr, out var languageInt) && Enum.IsDefined((ClientLanguage)languageInt))
             {
+                // NOTE: an integer here is a Dalamud ClientLanguage ID, not the game's language ID
+                // (the two diverge from Korean onwards; see the launch-argument remap below).
                 clientLanguage = (ClientLanguage)languageInt;
             }
             else
@@ -884,8 +896,8 @@ namespace Dalamud.Injector
                     "DEV.LobbyPort09=54994",
                     "SYS.Region=0",
                     // NOTE: The game uses its own language IDs (JA0 EN1 DE2 FR3 CS4 CT5 KO6 TC7),
-                    // which diverge from Dalamud's ClientLanguage for Korean+.
-                    $"language={dalamudStartInfo.Language switch { ClientLanguage.Korean => 6, _ => (int)dalamudStartInfo.Language }}",
+                    // which diverge from Dalamud's ClientLanguage for Korean and the Chinese variants.
+                    $"language={dalamudStartInfo.Language switch { ClientLanguage.Korean => 6, ClientLanguage.ChineseSimplified => 4, ClientLanguage.ChineseTraditional => 5, _ => (int)dalamudStartInfo.Language }}",
                     $"ver={gameVersion}",
                     $"DEV.MaxEntitledExpansionID={maxEntitledExpansionId}",
                     "DEV.GMServerHost=127.0.0.100",

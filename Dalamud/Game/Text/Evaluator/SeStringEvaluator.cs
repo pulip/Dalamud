@@ -217,6 +217,8 @@ internal class SeStringEvaluator : IServiceType, ISeStringEvaluator
             "de" => ClientLanguage.German,
             "fr" => ClientLanguage.French,
             "ko" => ClientLanguage.Korean,
+            "chs" => ClientLanguage.ChineseSimplified,
+            "cht" => ClientLanguage.ChineseTraditional,
             _ => this.clientState.ClientLanguage,
         };
     }

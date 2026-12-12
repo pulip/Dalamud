@@ -29,4 +29,22 @@ public enum ClientLanguage
     /// Indicating a Korean game client.
     /// </summary>
     Korean,
+
+    /// <summary>
+    /// Indicating a Simplified Chinese game client.
+    /// </summary>
+    /// <remarks>
+    /// Appended after <see cref="Korean"/> so existing numeric values (and serialized configs) keep
+    /// their meaning. The game's own language IDs are JA0 EN1 DE2 FR3 CS4 CT5 KO6, which diverge from
+    /// this enum for Korean and later; boundaries must remap instead of casting.
+    /// </remarks>
+    ChineseSimplified,
+
+    /// <summary>
+    /// Indicating a Traditional Chinese game client.
+    /// </summary>
+    /// <remarks>
+    /// Appended after <see cref="Korean"/>; see <see cref="ChineseSimplified"/> for the ID divergence.
+    /// </remarks>
+    ChineseTraditional,
 }

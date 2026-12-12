@@ -21,6 +21,8 @@ public static class ClientLanguageExtensions
             ClientLanguage.German => Lumina.Data.Language.German,
             ClientLanguage.French => Lumina.Data.Language.French,
             ClientLanguage.Korean => Lumina.Data.Language.Korean,
+            ClientLanguage.ChineseSimplified => Lumina.Data.Language.ChineseSimplified,
+            ClientLanguage.ChineseTraditional => Lumina.Data.Language.ChineseTraditional,
             _ => throw new ArgumentOutOfRangeException(nameof(language)),
         };
     }
@@ -29,7 +31,7 @@ public static class ClientLanguageExtensions
     /// Gets the language code from a ClientLanguage.
     /// </summary>
     /// <param name="value">The ClientLanguage to convert.</param>
-    /// <returns>The language code (ja, en, de, fr, ko).</returns>
+    /// <returns>The language code (ja, en, de, fr, ko, chs, cht).</returns>
     /// <exception cref="ArgumentOutOfRangeException">An exception that is thrown when no valid ClientLanguage was given.</exception>
     public static string ToCode(this ClientLanguage value)
     {
@@ -40,6 +42,8 @@ public static class ClientLanguageExtensions
             ClientLanguage.German => "de",
             ClientLanguage.French => "fr",
             ClientLanguage.Korean => "ko",
+            ClientLanguage.ChineseSimplified => "chs",
+            ClientLanguage.ChineseTraditional => "cht",
             _ => throw new ArgumentOutOfRangeException(nameof(value)),
         };
     }
@@ -47,18 +51,20 @@ public static class ClientLanguageExtensions
     /// <summary>
     /// Gets the ClientLanguage from a language code.
     /// </summary>
-    /// <param name="value">The language code to convert (ja, en, de, fr, ko).</param>
+    /// <param name="value">The language code to convert (ja, en, de, fr, ko, chs, cht).</param>
     /// <returns>The ClientLanguage.</returns>
     /// <exception cref="ArgumentOutOfRangeException">An exception that is thrown when no valid language code was given.</exception>
     public static ClientLanguage ToClientLanguage(this string value)
     {
-        return value switch
+        return value?.ToLowerInvariant() switch
         {
             "ja" => ClientLanguage.Japanese,
             "en" => ClientLanguage.English,
             "de" => ClientLanguage.German,
             "fr" => ClientLanguage.French,
             "ko" => ClientLanguage.Korean,
+            "chs" => ClientLanguage.ChineseSimplified,
+            "cht" => ClientLanguage.ChineseTraditional,
             _ => throw new ArgumentOutOfRangeException(nameof(value)),
         };
     }
