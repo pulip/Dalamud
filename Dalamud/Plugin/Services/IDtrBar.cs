@@ -35,4 +35,21 @@ public interface IDtrBar : IDalamudService
     /// <remarks>Remove operation is not guaranteed to be immediately effective. Calls to <see cref="Get"/> may result
     /// in an entry marked to be remove being revived and used again.</remarks>
     void Remove(string title);
+
+    /// <summary>
+    /// Registers an external renderer for DTR bar entries (e.g. an ImGui overlay).
+    /// While a renderer is registered, Dalamud does not create native server info bar nodes for plugin entries;
+    /// instead, <see cref="IDtrBarRenderer.Draw"/> is called every frame with a snapshot of the visible entries.
+    /// Only one renderer may be registered at a time.
+    /// </summary>
+    /// <param name="renderer">The renderer to register.</param>
+    /// <returns><c>true</c> if the renderer was registered; <c>false</c> if another renderer is already registered.</returns>
+    bool TryRegisterRenderer(IDtrBarRenderer renderer);
+
+    /// <summary>
+    /// Unregisters a previously registered renderer, restoring native server info bar rendering.
+    /// Does nothing if the given renderer is not the currently registered one.
+    /// </summary>
+    /// <param name="renderer">The renderer to unregister.</param>
+    void UnregisterRenderer(IDtrBarRenderer renderer);
 }

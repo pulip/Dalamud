@@ -1,24 +1,24 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
-using System.Numerics;
 using System.Threading;
 
-using Dalamud.Bindings.ImGui;
 using Dalamud.Configuration.Internal;
+using Dalamud.Game.Addon.Events;
+using Dalamud.Game.Addon.Events.EventDataTypes;
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Game.Text.SeStringHandling;
-using Dalamud.Interface.ImGuiSeStringRenderer;
 using Dalamud.Interface.Internal;
-using Dalamud.Interface.Utility;
-using Dalamud.Interface.Utility.Raii;
 using Dalamud.IoC;
 using Dalamud.IoC.Internal;
 using Dalamud.Logging.Internal;
 using Dalamud.Plugin.Internal.Types;
 using Dalamud.Plugin.Services;
 
+using FFXIVClientStructs.FFXIV.Client.Graphics;
+using FFXIVClientStructs.FFXIV.Client.System.Memory;
+using FFXIVClientStructs.FFXIV.Client.System.String;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 
 namespace Dalamud.Game.Gui.Dtr;
@@ -26,10 +26,6 @@ namespace Dalamud.Game.Gui.Dtr;
 /// <summary>
 /// Class used to interface with the server info bar.
 /// </summary>
-/// <remarks>
-/// Plugin entries are not inserted into the native <c>_DTR</c> addon. The native addon is left untouched,
-/// and entries are rendered as an ImGui overlay anchored to the native server info bar instead.
-/// </remarks>
 [ServiceManager.EarlyLoadedService]
 internal sealed unsafe class DtrBar : IInternalDisposableService, IDtrBar
 {
@@ -47,16 +43,25 @@ internal sealed unsafe class DtrBar : IInternalDisposableService, IDtrBar
     private readonly DalamudConfiguration configuration = Service<DalamudConfiguration>.Get();
 
     [ServiceManager.ServiceDependency]
+    private readonly AddonEventManager uiEventManager = Service<AddonEventManager>.Get();
+
+    [ServiceManager.ServiceDependency]
     private readonly AddonLifecycle addonLifecycle = Service<AddonLifecycle>.Get();
 
+    private readonly AddonLifecycleEventListener dtrPostDrawListener;
+    private readonly AddonLifecycleEventListener dtrPostRequestedUpdateListener;
     private readonly AddonLifecycleEventListener dtrPreFinalizeListener;
 
     private readonly ReaderWriterLockSlim entriesLock = new();
     private readonly List<DtrBarEntry> entries = [];
 
+    private readonly Dictionary<uint, List<IAddonEventHandle>> eventHandles = [];
+
     private ImmutableList<IReadOnlyDtrBarEntry>? entriesReadOnlyCopy;
 
     private InterfaceManager? interfaceManager;
+    private IDtrBarRenderer? renderer;
+    private bool rendererActive;
 
     private bool dtrSnapshotVisible;
     private float dtrLeft;
@@ -64,11 +69,20 @@ internal sealed unsafe class DtrBar : IInternalDisposableService, IDtrBar
     private float dtrTop;
     private float dtrScale = 1f;
 
+    private Utf8String* emptyString;
+
+    private uint runningNodeIds = BaseNodeId;
+    private float entryStartPos = float.NaN;
+
     [ServiceManager.ServiceConstructor]
     private DtrBar()
     {
+        this.dtrPostDrawListener = new AddonLifecycleEventListener(AddonEvent.PostDraw, "_DTR", this.FixCollision);
+        this.dtrPostRequestedUpdateListener = new AddonLifecycleEventListener(AddonEvent.PostRequestedUpdate, "_DTR", this.FixCollision);
         this.dtrPreFinalizeListener = new AddonLifecycleEventListener(AddonEvent.PreFinalize, "_DTR", this.PreFinalize);
 
+        this.addonLifecycle.RegisterListener(this.dtrPostDrawListener);
+        this.addonLifecycle.RegisterListener(this.dtrPostRequestedUpdateListener);
         this.addonLifecycle.RegisterListener(this.dtrPreFinalizeListener);
 
         this.framework.Update += this.Update;
@@ -192,7 +206,16 @@ internal sealed unsafe class DtrBar : IInternalDisposableService, IDtrBar
         {
             if ((title is null || entry.Title == title) && (plugin is null || entry.OwnerPlugin == plugin))
             {
-                if (!entry.ShouldBeRemoved)
+                if (!entry.Added)
+                {
+                    Log.Debug("Removing entry immediately because it is not added yet: {what}", entry.Title);
+                    this.entriesLock.EnterWriteLock();
+                    this.RemoveEntry(entry);
+                    this.entries.Remove(entry);
+                    this.entriesReadOnlyCopy = null;
+                    this.entriesLock.ExitWriteLock();
+                }
+                else if (!entry.ShouldBeRemoved)
                 {
                     Log.Debug("Queueing entry for removal: {what}", entry.Title);
                     entry.Remove();
@@ -213,19 +236,65 @@ internal sealed unsafe class DtrBar : IInternalDisposableService, IDtrBar
     public void Remove(string title) => this.Remove(null, title);
 
     /// <inheritdoc/>
+    public bool TryRegisterRenderer(IDtrBarRenderer renderer)
+    {
+        if (this.renderer != null)
+            return false;
+
+        this.renderer = renderer;
+        return true;
+    }
+
+    /// <inheritdoc/>
+    public void UnregisterRenderer(IDtrBarRenderer renderer)
+    {
+        if (ReferenceEquals(this.renderer, renderer))
+            this.renderer = null;
+    }
+
+    /// <inheritdoc/>
     void IInternalDisposableService.DisposeService()
     {
+        if (this.interfaceManager != null)
+            this.interfaceManager.Draw -= this.DrawRenderer;
+
+        this.addonLifecycle.UnregisterListener(this.dtrPostDrawListener);
+        this.addonLifecycle.UnregisterListener(this.dtrPostRequestedUpdateListener);
         this.addonLifecycle.UnregisterListener(this.dtrPreFinalizeListener);
 
-        if (this.interfaceManager != null)
-            this.interfaceManager.Draw -= this.DrawOverlay;
+        this.framework.RunOnFrameworkThread(
+            () =>
+            {
+                this.entriesLock.EnterWriteLock();
+                foreach (var entry in this.entries)
+                    this.RemoveEntry(entry);
+                this.entries.Clear();
+                this.entriesReadOnlyCopy = null;
+                this.entriesLock.ExitWriteLock();
+            }).Wait();
 
         this.framework.Update -= this.Update;
 
-        this.entriesLock.EnterWriteLock();
-        this.entries.Clear();
-        this.entriesReadOnlyCopy = null;
-        this.entriesLock.ExitWriteLock();
+        if (this.emptyString != null)
+        {
+            this.emptyString->Dtor();
+            this.emptyString = null;
+        }
+    }
+
+    /// <summary>
+    /// Remove native resources for the specified entry.
+    /// </summary>
+    /// <param name="toRemove">The resources to remove.</param>
+    internal void RemoveEntry(DtrBarEntry toRemove)
+    {
+        this.RemoveNode(toRemove);
+
+        if (toRemove.Storage != null)
+        {
+            toRemove.Storage->Dtor(true);
+            toRemove.Storage = null;
+        }
     }
 
     /// <summary>
@@ -297,26 +366,26 @@ internal sealed unsafe class DtrBar : IInternalDisposableService, IDtrBar
 
     private void Update(IFramework unused)
     {
-        // InterfaceManager is not a constructor dependency of this early-loaded service;
-        // subscribe to its draw event lazily as soon as it becomes available.
         if (this.interfaceManager == null)
         {
             var interfaceManager = Service<InterfaceManager>.GetNullable();
             if (interfaceManager != null)
             {
                 this.interfaceManager = interfaceManager;
-                interfaceManager.Draw += this.DrawOverlay;
+                interfaceManager.Draw += this.DrawRenderer;
             }
         }
 
         this.entriesLock.EnterUpgradeableReadLock();
         for (var i = 0; i < this.entries.Count; i++)
         {
-            if (!this.entries[i].ShouldBeRemoved)
+            var data = this.entries[i];
+            if (!data.ShouldBeRemoved)
                 continue;
 
-            Log.Debug("Removing entry from Framework.Update: {what}", this.entries[i].Title);
+            Log.Debug("Removing entry from Framework.Update: {what}", data.Title);
             this.entriesLock.EnterWriteLock();
+            this.RemoveEntry(data);
             this.entries.RemoveAt(i);
             this.entriesReadOnlyCopy = null;
             this.entriesLock.ExitWriteLock();
@@ -326,6 +395,114 @@ internal sealed unsafe class DtrBar : IInternalDisposableService, IDtrBar
         this.entriesLock.ExitUpgradeableReadLock();
 
         this.UpdateDtrSnapshot();
+
+        var rendererActive = this.renderer != null;
+        if (rendererActive && !this.rendererActive)
+        {
+            // An external renderer took over: tear down native nodes so entries are not drawn twice.
+            this.entriesLock.EnterWriteLock();
+            foreach (var entry in this.entries)
+            {
+                if (entry.Added)
+                {
+                    this.RemoveEntry(entry);
+                    entry.Added = false;
+                }
+            }
+
+            this.entriesLock.ExitWriteLock();
+        }
+
+        this.rendererActive = rendererActive;
+        if (rendererActive)
+            return;
+
+        var dtr = this.GetDtr();
+        if (dtr == null || dtr->RootNode == null || dtr->RootNode->ChildNode == null) return;
+
+        // The collision node on the DTR element is always the width of its content
+        if (dtr->UldManager.NodeList == null) return;
+
+        // If we have an unmodified DTR but still have entries, we need to
+        // work to reset our state.
+        if (!this.CheckForDalamudNodes(dtr))
+            this.RecreateNodes();
+
+        var collisionNode = dtr->GetNodeById(17);
+        if (collisionNode == null) return;
+
+        // We haven't calculated the native size yet, so we don't know where to start positioning.
+        if (float.IsNaN(this.entryStartPos)) return;
+
+        var runningXPos = this.entryStartPos;
+
+        this.entriesLock.EnterUpgradeableReadLock();
+        for (var i = 0; i < this.entries.Count; i++)
+        {
+            var data = this.entries[i];
+
+            if (!data.Added)
+                data.Added = this.AddNode(data);
+
+            if (!data.Added || data.TextNode is null) // TextNode check is unnecessary, but just in case.
+                continue;
+
+            var isHide = !data.Shown || data.UserHidden;
+            var node = data.TextNode;
+            var nodeHidden = !node->IsVisible();
+
+            if (!isHide)
+            {
+                if (nodeHidden)
+                    node->ToggleVisibility(true);
+
+                if (data is { Added: true, Text: not null, TextNode: not null } && (data.Dirty || nodeHidden))
+                {
+                    if (data.Storage == null)
+                    {
+                        data.Storage = Utf8String.CreateEmpty();
+                    }
+
+                    data.Storage->SetString(data.Text.EncodeWithNullTerminator());
+                    node->SetText(data.Storage->StringPtr);
+
+                    ushort w = 0, h = 0;
+                    node->GetTextDrawSize(&w, &h, node->NodeText.StringPtr);
+
+                    if (data.MinimumWidth > 0)
+                    {
+                        node->SetWidth(Math.Max(data.MinimumWidth, w));
+                    }
+                    else
+                    {
+                        node->SetWidth(w);
+                    }
+                }
+
+                var elementWidth = data.TextNode->Width + this.configuration.DtrSpacing;
+
+                if (this.configuration.DtrSwapDirection)
+                {
+                    data.TextNode->SetPositionFloat(runningXPos + this.configuration.DtrSpacing, 2);
+                    runningXPos += elementWidth;
+                }
+                else
+                {
+                    runningXPos -= elementWidth;
+                    data.TextNode->SetPositionFloat(runningXPos, 2);
+                }
+            }
+            else if (!nodeHidden)
+            {
+                // If we want the node hidden, shift it up, to prevent collision conflicts
+                node->SetYFloat(-collisionNode->Height * dtr->RootNode->ScaleX);
+                node->ToggleVisibility(false);
+            }
+
+            data.Dirty = false;
+        }
+
+        this.entriesLock.ExitUpgradeableReadLock();
     }
 
     /// <summary>
@@ -381,12 +558,13 @@ internal sealed unsafe class DtrBar : IInternalDisposableService, IDtrBar
         this.dtrSnapshotVisible = true;
     }
 
-    private void DrawOverlay()
+    private void DrawRenderer()
     {
-        if (this.gameGui.GameUiHidden || !this.dtrSnapshotVisible)
+        var renderer = this.renderer;
+        if (renderer == null || this.gameGui.GameUiHidden || !this.dtrSnapshotVisible)
             return;
 
-        List<DtrBarEntry> visible;
+        List<IReadOnlyDtrBarEntry> visible;
         this.entriesLock.EnterReadLock();
         try
         {
@@ -401,120 +579,256 @@ internal sealed unsafe class DtrBar : IInternalDisposableService, IDtrBar
         if (visible.Count == 0)
             return;
 
-        var swapDirection = this.configuration.DtrSwapDirection;
-        var spacing = this.configuration.DtrSpacing * this.dtrScale;
-        var anchor = new Vector2(
-            swapDirection ? this.dtrRight + spacing : this.dtrLeft - spacing,
-            this.dtrTop);
-        var pivot = swapDirection ? Vector2.Zero : new Vector2(1, 0);
-
-        var flags = ImGuiWindowFlags.NoTitleBar |
-                    ImGuiWindowFlags.NoMove |
-                    ImGuiWindowFlags.NoResize |
-                    ImGuiWindowFlags.NoScrollbar |
-                    ImGuiWindowFlags.NoCollapse |
-                    ImGuiWindowFlags.NoSavedSettings |
-                    ImGuiWindowFlags.AlwaysAutoResize |
-                    ImGuiWindowFlags.NoBackground |
-                    ImGuiWindowFlags.NoFocusOnAppearing |
-                    ImGuiWindowFlags.NoNav |
-                    ImGuiWindowFlags.NoBringToFrontOnFocus;
-
-        // Keep the game mouse path untouched unless an entry is actually interactive.
-        if (!visible.Any(entry => entry.OnClick != null || entry.Tooltip != null))
-            flags |= ImGuiWindowFlags.NoMouseInputs;
-
-        ImGuiHelpers.SetNextWindowPosRelativeMainViewport(anchor, ImGuiCond.Always, pivot);
-
-        if (!ImGui.Begin("DalamudDtrBarOverlay", flags))
+        var context = new DtrBarRenderContext
         {
-            ImGui.End();
-            return;
-        }
+            Entries = visible,
+            Spacing = this.configuration.DtrSpacing,
+            SwapDirection = this.configuration.DtrSwapDirection,
+            NativeLeft = this.dtrLeft,
+            NativeRight = this.dtrRight,
+            NativeTop = this.dtrTop,
+            NativeScale = this.dtrScale,
+        };
 
         try
         {
-            var drawParams = new SeStringDrawParams
+            renderer.Draw(context);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Error in DTR bar renderer {renderer}", renderer.GetType().FullName);
+        }
+    }
+
+    private void FixCollision(AddonEvent eventType, AddonArgs addonInfo)
+    {
+        var addon = addonInfo.Addon.Struct;
+        if (addon->RootNode is null || addon->UldManager.NodeList is null) return;
+
+        float minX = addon->RootNode->Width;
+        var additionalWidth = 0;
+        AtkResNode* collisionNode = null;
+
+        for (var index = 0; index < addon->UldManager.NodeListCount; index++)
+        {
+            var node = addon->UldManager.NodeList[index];
+            if (node->IsVisible())
             {
-                WrapWidth = float.PositiveInfinity,
-                Edge = true,
-            };
+                var nodeId = node->NodeId;
+                var nodeType = node->Type;
 
-            for (var n = 0; n < visible.Count; n++)
-            {
-                // In the default (right-to-left) layout, the first entry in the list sits
-                // closest to the vanilla bar, so the visual order on screen is reversed.
-                var entry = swapDirection ? visible[n] : visible[visible.Count - 1 - n];
-                var text = entry.Text;
-                if (text == null)
-                    continue;
-
-                if (n > 0)
-                    ImGui.SameLine(0, spacing);
-
-                var result = ImGuiHelpers.SeStringWrapped(text.Encode(), drawParams);
-                var size = result.Size;
-                var hovered = ImGui.IsItemHovered();
-                var rectMin = ImGui.GetItemRectMin();
-
-                var minimumWidth = entry.MinimumWidth * this.dtrScale;
-                if (size.X < minimumWidth)
+                if (nodeType == NodeType.Collision)
                 {
-                    ImGui.SameLine();
-                    ImGui.Dummy(new Vector2(minimumWidth - size.X, size.Y));
+                    collisionNode = node;
                 }
-
-                entry.LastScreenMin = rectMin;
-                entry.LastScreenMax = new Vector2(rectMin.X + MathF.Max(size.X, minimumWidth), rectMin.Y + size.Y);
-                entry.HasOverlayBounds = true;
-
-                if (hovered && entry.Tooltip is { } tooltip)
+                else if (nodeId >= BaseNodeId)
                 {
-                    using (ImRaii.Tooltip())
-                    {
-                        ImGuiHelpers.SeStringWrapped(tooltip.Encode(), drawParams);
-                    }
+                    // Dalamud-created node
+                    additionalWidth += node->Width + this.configuration.DtrSpacing;
                 }
-
-                if (hovered && entry.OnClick is { } onClick)
+                else if ((nodeType == NodeType.Res || (ushort)nodeType >= 1000) &&
+                         (node->ChildNode == null || node->ChildNode->IsVisible()))
                 {
-                    ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-
-                    var clickType = ImGui.IsMouseClicked(ImGuiMouseButton.Left) ? MouseClickType.Left :
-                                    ImGui.IsMouseClicked(ImGuiMouseButton.Right) ? MouseClickType.Right :
-                                    (MouseClickType?)null;
-                    if (clickType != null)
-                    {
-                        try
-                        {
-                            var io = ImGui.GetIO();
-                            onClick(
-                                new DtrInteractionEvent
-                                {
-                                    ClickType = clickType.Value,
-                                    ModifierKeys = (io.KeyAlt ? ClickModifierKeys.Alt : 0) |
-                                                   (io.KeyCtrl ? ClickModifierKeys.Ctrl : 0) |
-                                                   (io.KeyShift ? ClickModifierKeys.Shift : 0),
-                                    Position = ImGui.GetMousePos(),
-                                });
-                        }
-                        catch (Exception ex)
-                        {
-                            Log.Error(ex, "Error handling DTR bar overlay click for {what}", entry.Title);
-                        }
-                    }
+                    // Native top-level node. These are are either res nodes or button components.
+                    // Both the node and its child (if it has one) must be visible for the node to be counted.
+                    minX = MathF.Min(minX, node->X);
                 }
             }
         }
-        finally
+
+        if (collisionNode == null) return;
+
+        var nativeWidth = addon->RootNode->Width - (int)minX;
+        var targetX = minX - (this.configuration.DtrSwapDirection ? 0 : additionalWidth);
+        var targetWidth = (ushort)(nativeWidth + additionalWidth);
+
+        if (collisionNode->Width != targetWidth || Math.Abs(collisionNode->X - targetX) > 0.0001)
         {
-            ImGui.End();
+            collisionNode->SetWidth(targetWidth);
+            collisionNode->SetXFloat(targetX);
         }
+
+        // If we are drawing backwards, we should start from the right side of the native nodes.
+        this.entryStartPos = this.configuration.DtrSwapDirection ? minX + nativeWidth : minX;
     }
 
     private void PreFinalize(AddonEvent type, AddonArgs args)
     {
+        this.entryStartPos = float.NaN;
         this.dtrSnapshotVisible = false;
+    }
+
+    /// <summary>
+    /// Checks if there are any Dalamud nodes in the DTR.
+    /// </summary>
+    /// <returns>True if there are nodes with an ID > 1000.</returns>
+    private bool CheckForDalamudNodes(AtkUnitBase* dtr)
+    {
+        for (var i = 0; i < dtr->UldManager.NodeListCount; i++)
+        {
+            if (dtr->UldManager.NodeList[i]->NodeId > 1000)
+                return true;
+        }
+
+        return false;
+    }
+
+    private void RecreateNodes()
+    {
+        this.runningNodeIds = BaseNodeId;
+
+        this.entriesLock.EnterReadLock();
+        this.eventHandles.Clear();
+        foreach (var entry in this.entries)
+            entry.Added = false;
+        this.entriesLock.ExitReadLock();
+    }
+
+    private bool AddNode(DtrBarEntry data)
+    {
+        var dtr = this.GetDtr();
+        if (dtr == null || dtr->RootNode == null || dtr->UldManager.NodeList == null) return false;
+
+        var node = data.TextNode = this.MakeNode(++this.runningNodeIds);
+
+        this.eventHandles.TryAdd(node->NodeId, []);
+        this.eventHandles[node->NodeId].AddRange(new List<IAddonEventHandle>
+        {
+            this.uiEventManager.AddEvent(AddonEventManager.DalamudInternalKey, (nint)dtr, (nint)node, AddonEventType.MouseOver, this.DtrEventHandler),
+            this.uiEventManager.AddEvent(AddonEventManager.DalamudInternalKey, (nint)dtr, (nint)node, AddonEventType.MouseOut, this.DtrEventHandler),
+            this.uiEventManager.AddEvent(AddonEventManager.DalamudInternalKey, (nint)dtr, (nint)node, AddonEventType.MouseClick, this.DtrEventHandler),
+        });
+
+        var lastChild = dtr->RootNode->ChildNode;
+        while (lastChild->PrevSiblingNode != null) lastChild = lastChild->PrevSiblingNode;
+        Log.Debug($"Found last sibling: {(ulong)lastChild:X}");
+        lastChild->PrevSiblingNode = (AtkResNode*)node;
+        node->ParentNode = lastChild->ParentNode;
+        node->NextSiblingNode = lastChild;
+
+        dtr->RootNode->ChildCount = (ushort)(dtr->RootNode->ChildCount + 1);
+        Log.Debug("Set last sibling of DTR and updated child count");
+
+        dtr->UldManager.UpdateDrawNodeList();
+        dtr->UpdateCollisionNodeList(false);
+        Log.Debug("Updated node draw list");
+
+        data.Dirty = true;
+        return true;
+    }
+
+    private void RemoveNode(DtrBarEntry data)
+    {
+        var dtr = this.GetDtr();
+        var node = data.TextNode;
+        if (dtr == null || dtr->RootNode == null || dtr->UldManager.NodeList == null || node == null) return;
+
+        if (this.eventHandles.TryGetValue(node->NodeId, out var eventHandles))
+        {
+            eventHandles.ForEach(handle => this.uiEventManager.RemoveEvent(AddonEventManager.DalamudInternalKey, handle));
+            eventHandles.Clear();
+        }
+        else
+        {
+            Log.Warning("Could not find AtkResNode with NodeId {nodeId} in eventHandles", node->NodeId);
+        }
+
+        var tmpPrevNode = node->PrevSiblingNode;
+        var tmpNextNode = node->NextSiblingNode;
+
+        // if (tmpNextNode != null)
+        tmpNextNode->PrevSiblingNode = tmpPrevNode;
+        if (tmpPrevNode != null)
+            tmpPrevNode->NextSiblingNode = tmpNextNode;
+        node->Destroy(true);
+        data.TextNode = null;
+
+        dtr->RootNode->ChildCount = (ushort)(dtr->RootNode->ChildCount - 1);
+        Log.Debug("Set last sibling of DTR and updated child count");
+        dtr->UldManager.UpdateDrawNodeList();
+        dtr->UpdateCollisionNodeList(false);
+        Log.Debug("Updated node draw list");
+    }
+
+    private AtkTextNode* MakeNode(uint nodeId)
+    {
+        var newTextNode = IMemorySpace.GetUISpace()->Create<AtkTextNode>(); // AtkUldManager.CreateAtkTextNode();
+        if (newTextNode == null)
+        {
+            Log.Debug("Failed to allocate memory for AtkTextNode");
+            return null;
+        }
+
+        newTextNode->NodeId = nodeId;
+        newTextNode->Type = NodeType.Text;
+        newTextNode->NodeFlags = NodeFlags.AnchorLeft | NodeFlags.AnchorTop | NodeFlags.Enabled | NodeFlags.RespondToMouse | NodeFlags.HasCollision | NodeFlags.EmitsEvents;
+        newTextNode->DrawFlags = 12;
+        newTextNode->SetWidth(22);
+        newTextNode->SetHeight(22);
+        newTextNode->SetPositionFloat(-200, 2);
+
+        newTextNode->LineSpacing = 12;
+        newTextNode->AlignmentFontType = 5;
+        newTextNode->FontSize = 14;
+        newTextNode->TextFlags = TextFlags.Edge;
+
+        if (this.emptyString == null)
+            this.emptyString = Utf8String.FromString(" ");
+
+        newTextNode->SetText(this.emptyString->StringPtr);
+
+        newTextNode->TextColor = new ByteColor { R = 255, G = 255, B = 255, A = 255 };
+        newTextNode->EdgeColor = new ByteColor { R = 142, G = 106, B = 12, A = 255 };
+
+        return newTextNode;
+    }
+
+    private void DtrEventHandler(AddonEventType atkEventType, AddonEventData eventData)
+    {
+        var addon = (AtkUnitBase*)eventData.AddonPointer;
+        var node = (AtkResNode*)eventData.NodeTargetPointer;
+
+        DtrBarEntry? dtrBarEntry = null;
+        this.entriesLock.EnterReadLock();
+        foreach (var entry in this.entries)
+        {
+            if (entry.TextNode == node)
+                dtrBarEntry = entry;
+        }
+
+        this.entriesLock.ExitReadLock();
+
+        if (dtrBarEntry is { Tooltip: not null })
+        {
+            switch (atkEventType)
+            {
+                case AddonEventType.MouseOver:
+                    AtkStage.Instance()->TooltipManager.ShowTooltip(addon->Id, node, dtrBarEntry.Tooltip.Encode());
+                    break;
+
+                case AddonEventType.MouseOut:
+                    AtkStage.Instance()->TooltipManager.HideTooltip(addon->Id);
+                    break;
+            }
+        }
+
+        if (dtrBarEntry is { OnClick: not null })
+        {
+            switch (atkEventType)
+            {
+                case AddonEventType.MouseOver:
+                    this.uiEventManager.SetCursor(AddonCursorType.Clickable);
+                    break;
+
+                case AddonEventType.MouseOut:
+                    this.uiEventManager.ResetCursor();
+                    break;
+
+                case AddonEventType.MouseClick:
+                    dtrBarEntry.OnClick?.Invoke(DtrInteractionEvent.FromMouseEvent(new AddonMouseEventData(eventData)));
+                    break;
+            }
+        }
     }
 }
 
@@ -533,6 +847,8 @@ internal sealed class DtrBarPluginScoped : IInternalDisposableService, IDtrBar
     [ServiceManager.ServiceDependency]
     private readonly DtrBar dtrBarService = Service<DtrBar>.Get();
 
+    private IDtrBarRenderer? renderer;
+
     [ServiceManager.ServiceConstructor]
     private DtrBarPluginScoped(LocalPlugin plugin) => this.plugin = plugin;
 
@@ -540,11 +856,35 @@ internal sealed class DtrBarPluginScoped : IInternalDisposableService, IDtrBar
     public IReadOnlyList<IReadOnlyDtrBarEntry> Entries => this.dtrBarService.Entries;
 
     /// <inheritdoc/>
-    void IInternalDisposableService.DisposeService() => this.dtrBarService.Remove(this.plugin, null);
+    void IInternalDisposableService.DisposeService()
+    {
+        if (this.renderer != null)
+            this.dtrBarService.UnregisterRenderer(this.renderer);
+
+        this.dtrBarService.Remove(this.plugin, null);
+    }
 
     /// <inheritdoc/>
     public IDtrBarEntry Get(string title, SeString? text = null) => this.dtrBarService.Get(this.plugin, title, text);
 
     /// <inheritdoc/>
     public void Remove(string title) => this.dtrBarService.Remove(this.plugin, title);
+
+    /// <inheritdoc/>
+    public bool TryRegisterRenderer(IDtrBarRenderer renderer)
+    {
+        if (!this.dtrBarService.TryRegisterRenderer(renderer))
+            return false;
+
+        this.renderer = renderer;
+        return true;
+    }
+
+    /// <inheritdoc/>
+    public void UnregisterRenderer(IDtrBarRenderer renderer)
+    {
+        this.dtrBarService.UnregisterRenderer(renderer);
+        if (ReferenceEquals(this.renderer, renderer))
+            this.renderer = null;
+    }
 }
