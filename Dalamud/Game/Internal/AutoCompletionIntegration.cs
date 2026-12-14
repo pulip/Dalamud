@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 
@@ -13,6 +14,10 @@ using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.Completion;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using FFXIVClientStructs.Interop;
+
+using Iced.Intel;
+
+using static Iced.Intel.AssemblerRegisters;
 
 namespace Dalamud.Game.Internal;
 
@@ -88,32 +93,70 @@ internal sealed unsafe class AutoCompletionIntegration : IInternalDisposableServ
         this.updateCompletionDataDelegate = this.UpdateCompletionDataSafely;
         var callback = Marshal.GetFunctionPointerForDelegate(this.updateCompletionDataDelegate);
 
-        this.openSuggestionsHook = new AsmHook(
-            tabShortCutProcessAddress,
-            [
-                "use64",
-                "pushfq", "push rax", "push rcx", "push rdx",
-                "push r8", "push r9", "push r10", "push r11",
-                // The call site is 16-byte aligned. Reserve shadow space and save volatile SIMD registers.
-                "sub rsp, 0x80",
-                "movdqu [rsp+0x20], xmm0", "movdqu [rsp+0x30], xmm1",
-                "movdqu [rsp+0x40], xmm2", "movdqu [rsp+0x50], xmm3",
-                "movdqu [rsp+0x60], xmm4", "movdqu [rsp+0x70], xmm5",
-                $"mov rax, 0x{callback:X}", "call rax",
-                "movdqu xmm0, [rsp+0x20]", "movdqu xmm1, [rsp+0x30]",
-                "movdqu xmm2, [rsp+0x40]", "movdqu xmm3, [rsp+0x50]",
-                "movdqu xmm4, [rsp+0x60]", "movdqu xmm5, [rsp+0x70]",
-                "add rsp, 0x80",
-                "pop r11", "pop r10", "pop r9", "pop r8",
-                "pop rdx", "pop rcx", "pop rax", "popfq",
-            ],
-            "KR command completion");
+        try
+        {
+            // NOTE: goatcorp.Reloaded.Hooks' string[] (FASM) AsmHook throws NotImplementedException in this
+            // build, and the exception aborted Setup() before the GetSelection hook below was installed.
+            // Assemble the CN-style register-preserving stub with Iced and use the byte[] AsmHook instead
+            // (the byte[] form is what dal4kr uses). Total stack adjustment (8 pushes + sub 0x80 = 192)
+            // is a multiple of 16, preserving the call site's stack alignment for the callback.
+            var asm = new Assembler(64);
+            asm.pushfq();
+            asm.push(rax);
+            asm.push(rcx);
+            asm.push(rdx);
+            asm.push(r8);
+            asm.push(r9);
+            asm.push(r10);
+            asm.push(r11);
+
+            // The call site is 16-byte aligned. Reserve shadow space and save volatile SIMD registers.
+            asm.sub(rsp, 0x80);
+
+            // movdqu [rsp+0x20], xmm0 / [rsp+0x30], xmm1 / ... (raw encodings)
+            asm.db(new byte[] { 0xF3, 0x0F, 0x7F, 0x44, 0x24, 0x20 });
+            asm.db(new byte[] { 0xF3, 0x0F, 0x7F, 0x4C, 0x24, 0x30 });
+            asm.db(new byte[] { 0xF3, 0x0F, 0x7F, 0x54, 0x24, 0x40 });
+            asm.db(new byte[] { 0xF3, 0x0F, 0x7F, 0x5C, 0x24, 0x50 });
+            asm.db(new byte[] { 0xF3, 0x44, 0x0F, 0x7F, 0x64, 0x24, 0x60 });
+            asm.db(new byte[] { 0xF3, 0x44, 0x0F, 0x7F, 0x6C, 0x24, 0x70 });
+
+            asm.mov(rax, (ulong)callback);
+            asm.call(rax);
+
+            // movdqu xmm0, [rsp+0x20] / xmm1, ... (raw encodings)
+            asm.db(new byte[] { 0xF3, 0x0F, 0x6F, 0x44, 0x24, 0x20 });
+            asm.db(new byte[] { 0xF3, 0x0F, 0x6F, 0x4C, 0x24, 0x30 });
+            asm.db(new byte[] { 0xF3, 0x0F, 0x6F, 0x54, 0x24, 0x40 });
+            asm.db(new byte[] { 0xF3, 0x0F, 0x6F, 0x5C, 0x24, 0x50 });
+            asm.db(new byte[] { 0xF3, 0x44, 0x0F, 0x6F, 0x64, 0x24, 0x60 });
+            asm.db(new byte[] { 0xF3, 0x44, 0x0F, 0x6F, 0x6C, 0x24, 0x70 });
+
+            asm.add(rsp, 0x80);
+            asm.pop(r11);
+            asm.pop(r10);
+            asm.pop(r9);
+            asm.pop(r8);
+            asm.pop(rdx);
+            asm.pop(rcx);
+            asm.pop(rax);
+            asm.popfq();
+
+            var bytecodeStream = new MemoryStream();
+            asm.Assemble(new StreamCodeWriter(bytecodeStream), 0);
+
+            this.openSuggestionsHook = new AsmHook(tabShortCutProcessAddress, bytecodeStream.ToArray(), "KR command completion");
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Failed to install KR command completion hook");
+        }
 
         this.getSelectionHook = Hook<CompletionModule.Delegates.GetSelection>.FromAddress(
             (nint)uiModule->CompletionModule.VirtualTable->GetSelection,
             this.GetSelectionDetour);
 
-        this.openSuggestionsHook.Enable();
+        this.openSuggestionsHook?.Enable();
         this.getSelectionHook.Enable();
     }
 
