@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 
 using Dalamud.Game.Command;
 using Dalamud.Hooking;
+using Dalamud.Logging.Internal;
 using Dalamud.Utility;
 
 using FFXIVClientStructs.FFXIV.Client.System.Memory;
@@ -25,6 +26,8 @@ internal sealed unsafe class AutoCompletionIntegration : IInternalDisposableServ
     // as raw strings instead of as lookups into an EXD sheet
     private const int GroupNumber = 0xFF;
 
+    private static readonly ModuleLog Log = ModuleLog.Create<AutoCompletionIntegration>();
+
     [ServiceManager.ServiceDependency]
     private readonly CommandManager commandManager = Service<CommandManager>.Get();
 
@@ -35,7 +38,9 @@ internal sealed unsafe class AutoCompletionIntegration : IInternalDisposableServ
 
     private EntryStrings? dalamudCategory;
 
-    private Hook<AtkTextInput.Delegates.OpenCompletion> openSuggestionsHook;
+    private UpdateCompletionDataDelegate? updateCompletionDataDelegate;
+
+    private AsmHook? openSuggestionsHook;
     private Hook<CompletionModule.Delegates.GetSelection>? getSelectionHook;
 
     /// <summary>
@@ -46,6 +51,9 @@ internal sealed unsafe class AutoCompletionIntegration : IInternalDisposableServ
     {
         this.framework.RunOnTick(this.Setup);
     }
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void UpdateCompletionDataDelegate();
 
     /// <inheritdoc/>
     void IInternalDisposableService.DisposeService()
@@ -72,9 +80,34 @@ internal sealed unsafe class AutoCompletionIntegration : IInternalDisposableServ
 
         this.dalamudCategory = new EntryStrings("【Dalamud】");
 
-        this.openSuggestionsHook = Hook<AtkTextInput.Delegates.OpenCompletion>.FromAddress(
-            (nint)AtkTextInput.MemberFunctionPointers.OpenCompletion,
-            this.OpenSuggestionsDetour);
+        // KR hack (hook site ported from dal4kr/Dalamud afcef1eb7, register preservation ported from ottercorp CN Dalamud):
+        // The KR client does not use AtkTextInput.OpenCompletion (it is inlined and never called).
+        // Instead, hook the first assembly point at
+        // `Component::GUI::AtkTextInput.ProcessKeyShortcut` -> case SeVirtualKey.Tab -> after checking `InputSanitizationFlags`.
+        var tabShortCutProcessAddress = Service<TargetSigScanner>.Get().ScanText("4C 8D 86 ?? ?? ?? ?? 48 8B CE 48 8D 96 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 4E");
+        this.updateCompletionDataDelegate = this.UpdateCompletionDataSafely;
+        var callback = Marshal.GetFunctionPointerForDelegate(this.updateCompletionDataDelegate);
+
+        this.openSuggestionsHook = new AsmHook(
+            tabShortCutProcessAddress,
+            [
+                "use64",
+                "pushfq", "push rax", "push rcx", "push rdx",
+                "push r8", "push r9", "push r10", "push r11",
+                // The call site is 16-byte aligned. Reserve shadow space and save volatile SIMD registers.
+                "sub rsp, 0x80",
+                "movdqu [rsp+0x20], xmm0", "movdqu [rsp+0x30], xmm1",
+                "movdqu [rsp+0x40], xmm2", "movdqu [rsp+0x50], xmm3",
+                "movdqu [rsp+0x60], xmm4", "movdqu [rsp+0x70], xmm5",
+                $"mov rax, 0x{callback:X}", "call rax",
+                "movdqu xmm0, [rsp+0x20]", "movdqu xmm1, [rsp+0x30]",
+                "movdqu xmm2, [rsp+0x40]", "movdqu xmm3, [rsp+0x50]",
+                "movdqu xmm4, [rsp+0x60]", "movdqu xmm5, [rsp+0x70]",
+                "add rsp, 0x80",
+                "pop r11", "pop r10", "pop r9", "pop r8",
+                "pop rdx", "pop rcx", "pop rax", "popfq",
+            ],
+            "KR command completion");
 
         this.getSelectionHook = Hook<CompletionModule.Delegates.GetSelection>.FromAddress(
             (nint)uiModule->CompletionModule.VirtualTable->GetSelection,
@@ -84,10 +117,16 @@ internal sealed unsafe class AutoCompletionIntegration : IInternalDisposableServ
         this.getSelectionHook.Enable();
     }
 
-    private void OpenSuggestionsDetour(AtkTextInput* thisPtr)
+    private void UpdateCompletionDataSafely()
     {
-        this.UpdateCompletionData();
-        this.openSuggestionsHook!.Original(thisPtr);
+        try
+        {
+            this.UpdateCompletionData();
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Failed to update KR command completion data");
+        }
     }
 
     private int GetSelectionDetour(CompletionModule* thisPtr, CategoryData.CompletionDataStruct* dataStructs, int index, Utf8String* outputString, Utf8String* outputDisplayString)
