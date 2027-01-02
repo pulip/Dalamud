@@ -17,8 +17,9 @@ namespace Dalamud.Interface.Internal.Windows.Settings.Tabs;
 [SuppressMessage("StyleCop.CSharp.DocumentationRules", "SA1600:Elements should be documented", Justification = "Internals")]
 internal sealed class SettingsTabDtr : SettingsTab
 {
+    private readonly Dictionary<string, bool> unsavedWasShown = [];
+
     private List<string>? dtrOrder;
-    private List<string>? dtrIgnore;
     private int dtrSpacing;
     private bool dtrSwapDirection;
 
@@ -26,11 +27,13 @@ internal sealed class SettingsTabDtr : SettingsTab
 
     public override SettingsOpenKind Kind => SettingsOpenKind.ServerInfoBar;
 
+    public override FontAwesomeIcon Icon => FontAwesomeIcon.Wifi;
+
     public override SettingsEntry[] Entries { get; } = [];
 
     public override void Draw()
     {
-        ImGui.TextColoredWrapped(ImGuiColors.DalamudGrey, Loc.Localize("DalamudSettingServerInfoBarHint", "Plugins can put additional information into your server information bar(where world & time can be seen).\nYou can reorder and disable these here."));
+        ImGui.TextColoredWrapped(ImGuiColors.DalamudGrey, Loc.Localize("DalamudSettingServerInfoBarHint", "Plugins can put additional information into your server information bar (where world & time can be seen).\nYou can reorder and disable these here."));
 
         ImGuiHelpers.ScaledDummy(10);
 
@@ -116,6 +119,10 @@ internal sealed class SettingsTabDtr : SettingsTab
                 else
                     ignore.Add(title);
 
+                this.unsavedWasShown.TryAdd(title, isShown);
+                if (this.unsavedWasShown[title] == nextIsShow)
+                    this.unsavedWasShown.Remove(title);
+
                 dtrBar.MakeDirty(title);
             }
 
@@ -138,11 +145,11 @@ internal sealed class SettingsTabDtr : SettingsTab
 
         ImGui.Text(Loc.Localize("DalamudSettingServerInfoBarSpacing", "Server Info Bar spacing"));
         ImGui.TextColoredWrapped(ImGuiColors.DalamudGrey, Loc.Localize("DalamudSettingServerInfoBarSpacingHint", "Configure the amount of space between entries in the server info bar here."));
-        ImGui.SliderInt("Spacing"u8, ref this.dtrSpacing, 0, 40);
+        ImGui.SliderInt("##Spacing"u8, ref this.dtrSpacing, 0, 40);
 
         ImGui.Text(Loc.Localize("DalamudSettingServerInfoBarDirection", "Server Info Bar direction"));
         ImGui.TextColoredWrapped(ImGuiColors.DalamudGrey, Loc.Localize("DalamudSettingServerInfoBarDirectionHint", "If checked, the Server Info Bar elements will expand to the right instead of the left."));
-        ImGui.Checkbox("Swap Direction"u8, ref this.dtrSwapDirection);
+        ImGui.Checkbox(Loc.Localize("DalamudSettingServerInfoBarDirection", "Swap Direction"), ref this.dtrSwapDirection);
 
         base.Draw();
     }
@@ -151,7 +158,14 @@ internal sealed class SettingsTabDtr : SettingsTab
     {
         var configuration = Service<DalamudConfiguration>.Get();
         configuration.DtrOrder = this.dtrOrder;
-        configuration.DtrIgnore = this.dtrIgnore;
+
+        var unchanged = configuration.DtrIgnore!.Where(x => !this.unsavedWasShown.ContainsKey(x));
+        var restored = this.unsavedWasShown.Where(x => !x.Value).Select(x => x.Key);
+        configuration.DtrIgnore = [.. unchanged, .. restored];
+        this.unsavedWasShown.Clear();
+
+        // Unsaved edits may already be saved if something else saved the config while this tab was open
+        configuration.QueueSave();
 
         base.OnClose();
     }
@@ -164,7 +178,6 @@ internal sealed class SettingsTabDtr : SettingsTab
         this.dtrSwapDirection = configuration.DtrSwapDirection;
 
         this.dtrOrder = configuration.DtrOrder;
-        this.dtrIgnore = configuration.DtrIgnore;
 
         base.Load();
     }
@@ -177,7 +190,7 @@ internal sealed class SettingsTabDtr : SettingsTab
         configuration.DtrSwapDirection = this.dtrSwapDirection;
 
         this.dtrOrder = configuration.DtrOrder;
-        this.dtrIgnore = configuration.DtrIgnore;
+        this.unsavedWasShown.Clear();
 
         base.Save();
     }

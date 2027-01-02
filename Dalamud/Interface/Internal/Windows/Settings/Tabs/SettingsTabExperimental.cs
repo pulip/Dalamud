@@ -33,6 +33,15 @@ internal sealed class SettingsTabExperimental : SettingsTab
             c => c.DevMode ?? false,
             (v, c) => c.DevMode = v);
 
+        var startupAssertsEntry = new SettingsEntry<bool>(
+            LazyLoc.Localize("DalamudSettingEnableImGuiAssertsAtStartup", "Always enable ImGui asserts at startup"),
+            LazyLoc.Localize(
+                "DalamudSettingEnableImGuiAssertsAtStartupHint",
+                "This will enable ImGui asserts every time the game starts."),
+            c => c.ImGuiAssertsEnabledAtStartup ?? false,
+            (v, c) => c.ImGuiAssertsEnabledAtStartup = v,
+            visibility: () => this.devModeEntry.Value);
+
         this.Entries =
         [
             new SettingsEntry<bool>(
@@ -61,7 +70,9 @@ internal sealed class SettingsTabExperimental : SettingsTab
                     "Restore plugins you have previously hidden from the plugin installer."),
                 () =>
                 {
-                    Service<DalamudConfiguration>.Get().HiddenPluginInternalName.Clear();
+                    var configuration = Service<DalamudConfiguration>.Get();
+                    configuration.HiddenPluginInternalName.Clear();
+                    configuration.QueueSave();
                 }),
 
             new GapSettingsEntry(5, true),
@@ -88,7 +99,13 @@ internal sealed class SettingsTabExperimental : SettingsTab
                         "These can sometimes cause plugins to behave differently. If you are encountering issues, please try again with developer mode disabled."))),
 
             new DevPluginsSettingsEntry(
-                visibility: () => this.devModeEntry.Value),
+                visibility: () => this.devModeEntry.Value,
+                locationAdded: () =>
+                {
+                    // Enable ImGui asserts if a dev plugin is added, if no choice was made prior
+                    if (Service<DalamudConfiguration>.Get().ImGuiAssertsEnabledAtStartup is null)
+                        startupAssertsEntry.Value = true;
+                }),
 
             new SettingsEntry<bool>(
                 LazyLoc.Localize("DalamudSettingEnableImGuiAsserts", "Enable ImGui asserts"),
@@ -100,14 +117,7 @@ internal sealed class SettingsTabExperimental : SettingsTab
                 (v, _) => Service<InterfaceManager>.Get().ShowAsserts = v,
                 visibility: () => this.devModeEntry.Value),
 
-            new SettingsEntry<bool>(
-                LazyLoc.Localize("DalamudSettingEnableImGuiAssertsAtStartup", "Always enable ImGui asserts at startup"),
-                LazyLoc.Localize(
-                    "DalamudSettingEnableImGuiAssertsAtStartupHint",
-                    "This will enable ImGui asserts every time the game starts."),
-                c => c.ImGuiAssertsEnabledAtStartup ?? false,
-                (v, c) => c.ImGuiAssertsEnabledAtStartup = v,
-                visibility: () => this.devModeEntry.Value),
+            startupAssertsEntry,
 
             new GapSettingsEntry(5, true),
 
@@ -146,12 +156,12 @@ internal sealed class SettingsTabExperimental : SettingsTab
             {
                 FriendlyEnumNameGetter = x => x switch
                 {
-                    ReShadeHandlingMode.Default => "Default",
+                    ReShadeHandlingMode.Default => Loc.Localize("ReShadeHandlingModeDefault", "Default"),
                     ReShadeHandlingMode.UnwrapReShade => "Unwrap",
                     ReShadeHandlingMode.ReShadeAddonPresent => "ReShade Addon (present)",
                     ReShadeHandlingMode.ReShadeAddonReShadeOverlay => "ReShade Addon (reshade_overlay)",
                     ReShadeHandlingMode.HookReShadeDxgiSwapChainOnPresent => "Hook ReShade::DXGISwapChain::OnPresent",
-                    ReShadeHandlingMode.None => "Do not handle",
+                    ReShadeHandlingMode.None => Loc.Localize("ReShadeHandlingModeNone", "Do not handle"),
                     _ => "<invalid>",
                 },
             },
@@ -185,6 +195,8 @@ internal sealed class SettingsTabExperimental : SettingsTab
 
     public override SettingsOpenKind Kind => SettingsOpenKind.Experimental;
 
+    public override FontAwesomeIcon Icon => FontAwesomeIcon.Flask;
+
     public override SettingsEntry[] Entries { get; }
 
     public override void Draw()
@@ -193,7 +205,7 @@ internal sealed class SettingsTabExperimental : SettingsTab
 
         ImGui.TextColoredWrapped(
             ImGuiColors.DalamudGrey,
-            "Total memory used by Dalamud & Plugins: " + Util.FormatBytes(GC.GetTotalMemory(false)));
+            Loc.Localize("DalamudSettingsExperimentalTotalMemoryUsed", "Total memory used by Dalamud & Plugins:  {0}").Format(Util.FormatBytes(GC.GetTotalMemory(false))));
         ImGuiHelpers.ScaledDummy(15);
     }
 }

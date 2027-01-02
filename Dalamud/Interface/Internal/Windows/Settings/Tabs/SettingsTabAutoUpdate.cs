@@ -34,6 +34,8 @@ internal sealed class SettingsTabAutoUpdates : SettingsTab
 
     public override SettingsOpenKind Kind => SettingsOpenKind.AutoUpdates;
 
+    public override FontAwesomeIcon Icon => FontAwesomeIcon.SyncAlt;
+
     public override void Draw()
     {
         ImGui.TextColoredWrapped(ImGuiColors.DalamudWhite, Loc.Localize("DalamudSettingsAutoUpdateHint",
@@ -244,7 +246,7 @@ internal sealed class SettingsTabAutoUpdates : SettingsTab
         this.updateDisabledPlugins = configuration.UpdateDisabledPlugins;
         this.chatNotification = configuration.SendUpdateNotificationToChat;
         this.checkPeriodically = configuration.CheckPeriodicallyForUpdates;
-        this.autoUpdatePreferences = configuration.PluginAutoUpdatePreferences;
+        this.autoUpdatePreferences = [.. configuration.PluginAutoUpdatePreferences.Select(x => x.Clone())];
 
         base.Load();
     }
@@ -257,7 +259,7 @@ internal sealed class SettingsTabAutoUpdates : SettingsTab
         configuration.UpdateDisabledPlugins = this.updateDisabledPlugins;
         configuration.SendUpdateNotificationToChat = this.chatNotification;
         configuration.CheckPeriodicallyForUpdates = this.checkPeriodically;
-        configuration.PluginAutoUpdatePreferences = this.autoUpdatePreferences;
+        configuration.PluginAutoUpdatePreferences = [.. this.autoUpdatePreferences.Select(x => x.Clone())];
 
         base.Save();
     }
